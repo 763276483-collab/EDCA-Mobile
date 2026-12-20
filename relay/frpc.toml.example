@@ -1,0 +1,13 @@
+# 电脑本机端 frpc.toml 示例（放在你 Windows 电脑上，把本机 EDCA 安全穿透到云服务器）
+serverAddr = "YOUR_CLOUD_SERVER_IP"
+serverPort = 7000
+auth.method = "token"
+auth.token = "CHANGE_ME_STRONG_FRP_TOKEN"
+
+[[proxies]]
+name = "edca-daemon"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 47821
+# 仅绑定在云服务器本机 127.0.0.1:14782，外部必须经由 Nginx HTTPS + 鉴权才能访问
+remotePort = 14782

@@ -1,0 +1,4 @@
+# 云服务器端 frps.toml 示例（放在你的轻量云服务器上）
+bindPort = 7000
+auth.method = "token"
+auth.token = "CHANGE_ME_STRONG_FRP_TOKEN"

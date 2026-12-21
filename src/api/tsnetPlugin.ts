@@ -65,6 +65,7 @@ export interface EdcaTsnetPlugin {
   testHealth(options: { targetUrl: string }): Promise<TsnetProbeResult>;
   business(options: { peerId: string; payload: string }): Promise<{status: number; data: any} | {responseJson: string}>;
   testEcho(options: { targetUrl: string; message?: string }): Promise<TsnetProbeResult>;
+  watchTask(options: { peerId: string; groupId: string; groupName: string; runId?: string }): Promise<{ ok: boolean }>;
 }
 
 export const EdcaTsnet = registerPlugin<EdcaTsnetPlugin>("EdcaTsnet");

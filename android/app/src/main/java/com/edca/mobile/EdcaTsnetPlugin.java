@@ -229,7 +229,15 @@ public class EdcaTsnetPlugin extends Plugin {
                         payload.put("message", call.getString("message", "ping"));
                     }
                     String raw;
-                    if ("business".equals(op)) {
+                    if ("watch".equals(op)) {
+                        String req = new JSONObject()
+                            .put("peerId", call.getString("peerId", ""))
+                            .put("groupId", call.getString("groupId", ""))
+                            .put("groupName", call.getString("groupName", ""))
+                            .put("runId", call.getString("runId", ""))
+                            .toString();
+                        raw = service.request("watch", req);
+                    } else if ("business".equals(op)) {
                         String body = call.getString("payload", "");
                         String id = call.getString("peerId", "");
                         if (id.length()>128 || body.length()>131072) { call.reject("request_too_large"); return; }
@@ -294,4 +302,5 @@ public class EdcaTsnetPlugin extends Plugin {
     @PluginMethod public void testHealth(PluginCall c) { send(c,"health"); }
     @PluginMethod public void business(PluginCall c) { send(c,"business"); }
     @PluginMethod public void testEcho(PluginCall c) { send(c,"echo"); }
+    @PluginMethod public void watchTask(PluginCall c) { send(c,"watch"); }
 }

@@ -1,21 +1,180 @@
 package com.edca.mobile;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
 import android.os.IBinder;
+import androidx.core.app.NotificationCompat;
 import edcatsnet.Edcatsnet;
 import edcatsnet.Engine;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 // Only this private service process loads Go. No network listener is added.
 public final class TsnetService extends Service {
+    private static final String CH_PROGRESS = "edca_task_progress";
+    private static final String CH_DONE = "edca_task_done";
+    private static final int NOTIF_WATCH_ID = 47841;
+
     private volatile Engine engine;
     private final Object lifecycleLock = new Object();
     private final ConcurrentHashMap<String, String> pendingChunks = new ConcurrentHashMap<>();
     private final AtomicLong chunkSeq = new AtomicLong(1);
+    private final AtomicLong watchSeq = new AtomicLong(0);
+    private final AtomicInteger doneNotifSeq = new AtomicInteger(47900);
     private volatile String lastInterfaceSnapshot = "";
+
+    private void ensureNotificationChannels() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        if (nm.getNotificationChannel(CH_PROGRESS) == null) {
+            NotificationChannel chProg = new NotificationChannel(
+                CH_PROGRESS, "后台任务进度", NotificationManager.IMPORTANCE_LOW);
+            chProg.setDescription("在后台持续跟踪电脑端 EDCA 群聊协作任务");
+            nm.createNotificationChannel(chProg);
+        }
+        if (nm.getNotificationChannel(CH_DONE) == null) {
+            NotificationChannel chDone = new NotificationChannel(
+                CH_DONE, "任务完成通知", NotificationManager.IMPORTANCE_HIGH);
+            chDone.setDescription("当电脑端群聊协作或定时任务完成时提醒");
+            nm.createNotificationChannel(chDone);
+        }
+    }
+
+    private PendingIntent launchAppIntent() {
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+        return PendingIntent.getActivity(this, 0, intent, flags);
+    }
+
+    private void startWatchForeground(String groupName) {
+        try {
+            ensureNotificationChannels();
+            Notification n = new NotificationCompat.Builder(this, CH_PROGRESS)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle("EDCA 正在后台跟进任务")
+                .setContentText("群聊「" + groupName + "」执行中，完成后将自动通知")
+                .setOngoing(true)
+                .setSilent(true)
+                .setContentIntent(launchAppIntent())
+                .build();
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIF_WATCH_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            } else {
+                startForeground(NOTIF_WATCH_ID, n);
+            }
+        } catch (Exception ignored) {
+            // Foreground promotion may be restricted on some OS states; watcher still runs while bound.
+        }
+    }
+
+    private void stopWatchForeground() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            } else {
+                //noinspection deprecation
+                stopForeground(true);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void postTaskDoneNotification(String groupName, String snippet, boolean blocked) {
+        try {
+            ensureNotificationChannels();
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            String title = blocked
+                ? ("EDCA · " + groupName + " 等待你拍板")
+                : ("EDCA · " + groupName + " 任务已完成");
+            String body = (snippet == null || snippet.trim().isEmpty())
+                ? "电脑端群聊协作已结束，点击查看详细报告。"
+                : snippet.trim();
+            Notification n = new NotificationCompat.Builder(this, CH_DONE)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(launchAppIntent())
+                .build();
+            nm.notify(doneNotifSeq.incrementAndGet(), n);
+        } catch (Exception ignored) {}
+    }
+
+    private void startBackgroundTaskWatcher(String peerId, String groupId, String groupName, String expectedRunId) {
+        if (peerId.isEmpty() || groupId.isEmpty()) return;
+        final long mySeq = watchSeq.incrementAndGet();
+        final String safeName = (groupName == null || groupName.trim().isEmpty()) ? "群聊协作" : groupName.trim();
+        startWatchForeground(safeName);
+        Thread t = new Thread(() -> {
+            try {
+                // Poll every 6s up to 30 minutes until active_run finishes
+                for (int i = 0; i < 300; i++) {
+                    if (watchSeq.get() != mySeq) return;
+                    Thread.sleep(6000);
+                    if (watchSeq.get() != mySeq) return;
+                    Engine cur = engine;
+                    if (cur == null) return;
+                    String reqPayload = new JSONObject()
+                        .put("method", "GET")
+                        .put("path", "/api/groups/" + groupId)
+                        .toString();
+                    String raw = cur.business(peerId, reqPayload);
+                    JSONObject outer = new JSONObject(raw);
+                    if (outer.optInt("status", 0) != 200) continue;
+                    JSONObject data = outer.optJSONObject("data");
+                    if (data == null) continue;
+                    JSONObject activeRun = data.optJSONObject("active_run");
+                    JSONObject grp = data.optJSONObject("group");
+                    String status = grp != null ? grp.optString("status", "") : "";
+                    if (activeRun == null && !"running".equals(status)) {
+                        String snippet = "";
+                        boolean blocked = false;
+                        JSONArray msgs = data.optJSONArray("messages");
+                        if (msgs != null) {
+                            for (int idx = msgs.length() - 1; idx >= 0; idx--) {
+                                JSONObject m = msgs.optJSONObject(idx);
+                                if (m == null) continue;
+                                if ("user".equals(m.optString("sender_type"))) continue;
+                                String rid = m.optString("run_id", "");
+                                if (!expectedRunId.isEmpty() && !rid.isEmpty() && !expectedRunId.equals(rid)) {
+                                    continue;
+                                }
+                                snippet = m.optString("content", "").replaceAll("\\s+", " ").trim();
+                                if (snippet.length() > 140) snippet = snippet.substring(0, 140) + "…";
+                                JSONObject meta = m.optJSONObject("meta");
+                                if (meta != null && meta.optBoolean("goal_blocked", false)) blocked = true;
+                                break;
+                            }
+                        }
+                        if (watchSeq.get() == mySeq) {
+                            stopWatchForeground();
+                            postTaskDoneNotification(safeName, snippet, blocked);
+                        }
+                        return;
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (watchSeq.get() == mySeq) stopWatchForeground();
+            }
+        }, "edca-task-watcher");
+        t.setDaemon(true);
+        t.start();
+    }
 
     private void stage(String value) {
         try (java.io.FileOutputStream out = openFileOutput("tsnet.stage", MODE_PRIVATE)) {
@@ -46,6 +205,8 @@ public final class TsnetService extends Service {
         try {
             JSONObject args = new JSONObject(payload);
             if ("stop".equals(action)) {
+                watchSeq.incrementAndGet();
+                stopWatchForeground();
                 synchronized (lifecycleLock) {
                     if (engine != null) engine.stop();
                     engine = null;
@@ -75,6 +236,15 @@ public final class TsnetService extends Service {
                     stage("watch");
                     return status;
                 }
+            }
+            if ("watch".equals(action)) {
+                startBackgroundTaskWatcher(
+                    args.optString("peerId", ""),
+                    args.optString("groupId", ""),
+                    args.optString("groupName", ""),
+                    args.optString("runId", "")
+                );
+                return new JSONObject().put("ok", true).toString();
             }
             if ("next".equals(action)) {
                 return nextChunk(args.optString("id", ""));

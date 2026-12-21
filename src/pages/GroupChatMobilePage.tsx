@@ -26,12 +26,15 @@ import {
   LocalAgentSession,
   mobileApi,
 } from "../api/mobileClient";
+import { Capacitor } from "@capacitor/core";
 import {
   loadCachedGroupDetail,
   loadCachedGroups,
   saveCachedGroupDetail,
   saveCachedGroups,
 } from "../api/localCache";
+import { EdcaTsnet } from "../api/tsnetPlugin";
+import { loadTsnetPrefs } from "../api/tsnetPrefs";
 
 interface GroupChatMobilePageProps {
   cacheKey?: string;
@@ -235,6 +238,22 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
 
   const isRunning = Boolean(detail?.active_run || detail?.group?.status === "running");
   const isWaitingReply = sending || isRunning;
+  const watchedRunRef = useRef<string>("");
+
+  // Register Android native background watcher so task completion pushes a system notification even when backgrounded
+  useEffect(() => {
+    if (!isTsnetMode || !Capacitor.isNativePlatform()) return;
+    const rid = detail?.active_run?.run_id || "";
+    const gid = detail?.group?.group_id || "";
+    const gname = detail?.group?.name || "群聊协作";
+    if (!rid || !gid || watchedRunRef.current === rid) return;
+    const peerId = loadTsnetPrefs().selectedPeerId;
+    if (!peerId) return;
+    watchedRunRef.current = rid;
+    void EdcaTsnet.watchTask({ peerId, groupId: gid, groupName: gname, runId: rid }).catch(() => {
+      // ignore on unsupported platforms
+    });
+  }, [isTsnetMode, detail?.active_run?.run_id, detail?.group?.group_id, detail?.group?.name]);
 
   useEffect(() => {
     if (!isWaitingReply) {
@@ -430,6 +449,18 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
         setErrorMsg(res.error || "发送失败");
         setInputText(txt);
       } else {
+        if (isTsnetMode && Capacitor.isNativePlatform() && res.run_id) {
+          const peerId = loadTsnetPrefs().selectedPeerId;
+          if (peerId && watchedRunRef.current !== res.run_id) {
+            watchedRunRef.current = res.run_id;
+            void EdcaTsnet.watchTask({
+              peerId,
+              groupId: activeGroupId,
+              groupName: detail?.group?.name || "群聊协作",
+              runId: res.run_id,
+            }).catch(() => {});
+          }
+        }
         await loadDetail(activeGroupId);
       }
     } catch (e: any) {

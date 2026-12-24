@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Cloud, Moon, Plus, Sparkles, Sun, Users } from "lucide-react";
+import { BarChart3, Cloud, Moon, Plus, Sparkles, Sun, Users } from "lucide-react";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import { Capacitor } from "@capacitor/core";
 import { loadServerConfig, mobileApi } from "./api/mobileClient";
@@ -9,9 +9,10 @@ import { EdcaTsnet } from "./api/tsnetPlugin";
 import { loadTsnetPrefs } from "./api/tsnetPrefs";
 import { MemoriesPage } from "./pages/MemoriesPage";
 import { GroupChatMobilePage } from "./pages/GroupChatMobilePage";
+import { UsageMobilePage } from "./pages/UsageMobilePage";
 import { ServerSettingsPage } from "./pages/ServerSettingsPage";
 
-type NavKey = "memories" | "groups" | "connect";
+type NavKey = "memories" | "groups" | "usage" | "connect";
 
 function computeCacheKey(): string {
   const prefs = loadTsnetPrefs();
@@ -306,6 +307,7 @@ export const App: React.FC = () => {
   const navItems: Array<{ key: NavKey; label: string; icon: React.ReactNode }> = [
     { key: "memories", label: "记忆库", icon: <Sparkles size={18} /> },
     { key: "groups", label: "群聊协作", icon: <Users size={18} /> },
+    { key: "usage", label: "用量统计", icon: <BarChart3 size={18} /> },
     { key: "connect", label: "设备互联", icon: <Cloud size={18} /> },
   ];
 
@@ -377,6 +379,14 @@ export const App: React.FC = () => {
             connected={canChat}
             canMemory={canMemory}
             isTsnetMode={isTsnetMode}
+            connectError={waitingForGrant ? "" : connectError}
+            onOpenConnect={() => setNav("connect")}
+          />
+        </div>
+        <div style={{ display: nav === "usage" ? "contents" : "none" }}>
+          <UsageMobilePage
+            active={nav === "usage"}
+            connected={canChat}
             connectError={waitingForGrant ? "" : connectError}
             onOpenConnect={() => setNav("connect")}
           />

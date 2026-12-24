@@ -31,6 +31,7 @@ import {
 } from "../api/tsnetPrefs";
 
 import { linkPhase, type LinkPhase } from "../api/linkPhase";
+import "../styles/pages-connect.css";
 
 interface ServerSettingsPageProps {
   onPhase: (phase: LinkPhase) => void;
@@ -313,9 +314,42 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
     },
     [onConnected]
   );
+
+  const manualConnected = prefs.mode === "manual" && businessConnected && !waiting;
+  const heroState: "ok" | "warn" | "idle" = ready || manualConnected ? "ok" : waiting || isNeedsLogin || phase === "choose" ? "warn" : "idle";
+  const heroTitle = prefs.mode === "manual" ? (manualConnected ? "电脑在线" : waiting ? "等待电脑授权" : "未连接电脑") : title;
+  const heroSub = prefs.mode === "manual"
+    ? (cfg.baseUrl ? `当前电脑：${cfg.baseUrl}` : "填写电脑端地址与访问令牌后连接")
+    : isMock ? "模拟模式无法访问真实数据"
+    : isNetOnline && ip ? `本机私网 IP ${ip}` : isNetOnline ? "私网已连接，等待分配 IP"
+    : isNeedsLogin ? "登录 Tailscale 后加入私网" : "启动连接后加入私网";
+  const heroChip = prefs.mode === "manual" ? (manualConnected ? "已连接" : "未连接") : ready ? "已连接" : waiting ? "待授权" : isNetOnline ? "私网在线" : "未连接";
+  const heroChipClass = heroState === "ok" ? "chip-ok" : heroState === "warn" ? "chip-warn" : "";
+
   return (
-    <div className="scroll-y" style={{ width: "100%", padding: 16 }}>
-      <div style={{ maxWidth: 720, margin: "0 auto", display: "flex", flexDirection: "column", gap: 14 }}>
+    <div className="scroll-y">
+      <div className="m-connect-page">
+        {/* Status hero */}
+        <div className="m-connect-hero" data-state={heroState}>
+          <div className="m-connect-hero-icon">
+            {heroState === "ok" ? <CheckCircle2 size={22} /> : heroState === "warn" ? <AlertTriangle size={22} /> : <WifiOff size={22} />}
+          </div>
+          <div className="m-connect-hero-body">
+            <div className="m-connect-hero-title">{heroTitle}</div>
+            <div className="m-connect-hero-sub">{heroSub}</div>
+          </div>
+          <span className={`chip ${heroChipClass}`}>{heroChip}</span>
+        </div>
+        {manualConnected && businessScopes.length > 0 && (
+          <div className="link-scopes">
+            {["memory", "chat"].map((scope) => (
+              <span className={businessScopes.includes(scope) ? "allowed" : ""} key={scope}>
+                {scope === "memory" ? "记忆库" : "群聊协作"} · {businessScopes.includes(scope) ? "已授权" : "未授权"}
+              </span>
+            ))}
+          </div>
+        )}
+
         {/* Mode Switcher */}
         <div className="tsnet-tabs" role="tablist" aria-label="设备互联模式">
           <button
@@ -348,7 +382,6 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
 
         {prefs.mode === "tsnet" && <>
           <section className="tsnet-card">
-            <div className="link-title" role="status"><Wifi size={19} color="var(--accent)" />{title}</div>
             {isNetOnline && !isMock && <>
               <div className="link-id">
                 <span>本机 EDCA · {tsStatus?.hostname}</span>
@@ -365,11 +398,10 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
               </div>}
             </>}
             {isMock && <div className="link-tip">模拟模式无法访问真实数据，请在高级设置中关闭。</div>}
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <div className="m-connect-actions">
                 {!isNetOnline && tsStatus?.state !== "starting" && !isNeedsLogin ? (
                   <button
-                    className="btn-primary"
-                    style={{ flex: "1 1 150px", minHeight: 40 }}
+                    className="btn btn-primary btn-lg"
                     disabled={!isNative || !engineInfo?.available || tsBusy}
                     onClick={() => void handleTsStart()}
                   >
@@ -378,8 +410,7 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
                   </button>
                 ) : (
                   <button
-                    className="btn-ghost"
-                    style={{ flex: "1 1 130px", minHeight: 40 }}
+                    className="btn btn-ghost btn-lg"
                     disabled={!isNative || !engineInfo?.available || tsBusy}
                     onClick={() => void handleTsStop()}
                   >
@@ -390,8 +421,7 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
 
                 {isNeedsLogin && (
                   <button
-                    className="btn-primary"
-                    style={{ flex: "1 1 160px", minHeight: 40 }}
+                    className="btn btn-primary btn-lg"
                     disabled={!authUrlTrusted}
                     onClick={handleOpenAuth}
                   >
@@ -401,8 +431,7 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
                 )}
 
                 <button
-                  className="btn-ghost"
-                  style={{ minHeight: 40 }}
+                  className="btn btn-ghost btn-lg"
                   disabled={!isNative || !engineInfo?.available || tsBusy}
                   onClick={() => { void refreshTsStatus(false); void onRefresh(); }}
                 >
@@ -441,24 +470,27 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
               <button className={"tsnet-peer-item" + (selected === peer ? " selected" : "")}
                 key={peer.id} disabled={!peer.id || !getPeerAddress(peer)}
                 aria-pressed={selected === peer} onClick={() => handleSelectPeer(peer)}>
-                <span style={{textAlign:"left", overflowWrap:"anywhere", minWidth:0}}>
-                  <strong>{peer.hostname || peer.dns_name}</strong>
-                  <span className="link-tip" style={{display:"block"}}>{getPeerAddress(peer)}</span>
+                <span className="m-peer-main">
+                  <span className="avatar avatar-sm"><Laptop size={15} /></span>
+                  <span className="m-peer-text">
+                    <strong>{peer.hostname || peer.dns_name}</strong>
+                    <span className="link-tip">{getPeerAddress(peer)}</span>
+                  </span>
                 </span>
-                <span style={{flexShrink:0, fontSize:12, color:selected === peer ? "var(--accent)" : "var(--ink-secondary)"}}>
+                <span className={`chip ${selected === peer ? (ready ? "chip-ok" : "chip-accent") : ""}`}>
                   {selected === peer ? (ready ? "已连接" : "重新检查") : "连接此电脑"}
                 </span>
               </button>
             ))}
             {desktops.length > 0 && desktops.length < peers.length &&
-              <button className="btn-ghost" onClick={() => setShowOthers(v => !v)}>{showOthers ? "收起其他设备" : "显示其他私网设备"}</button>}
+              <button className="btn btn-ghost btn-sm" onClick={() => setShowOthers(v => !v)}>{showOthers ? "收起其他设备" : "显示其他私网设备"}</button>}
           </section>}
           <section className="tsnet-card">
               {/* Auto-connect opt-in toggle (default OFF) */}
               <label className="tsnet-toggle-row">
                 <div>
-                  <div style={{ fontWeight: 500, fontSize: 13.5 }}>启动应用时自动恢复连接</div>
-                  <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                  <div className="m-toggle-title">启动应用时自动恢复连接</div>
+                  <div className="m-toggle-desc">
                     默认关闭；开启后下次打开 EDCA 会自动启动内嵌网络引擎
                   </div>
                 </div>
@@ -471,14 +503,7 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
 
               {/* Collapsible Advanced Settings */}
               <button
-                className="btn-ghost"
-                style={{
-                  justifyContent: "space-between",
-                  background: "transparent",
-                  borderStyle: "dashed",
-                  fontSize: 12.5,
-                  color: "var(--ink-secondary)",
-                }}
+                className="btn btn-ghost m-advanced-toggle"
                 onClick={() => setShowAdvanced((v) => !v)}
               >
                 <span>高级设置</span>
@@ -486,11 +511,11 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
               </button>
 
               {showAdvanced && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <div className="m-connect-stack">
                   <label className="tsnet-toggle-row">
                     <div>
-                      <div style={{ fontWeight: 500, fontSize: 13 }}>模拟模式（离线测试）</div>
-                      <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                      <div className="m-toggle-title">模拟模式（离线测试）</div>
+                      <div className="m-toggle-desc">
                         仅演示设备列表，无法访问电脑数据
                       </div>
                     </div>
@@ -501,30 +526,26 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
                       onChange={(e) => void toggleMockMode(e.target.checked)}
                     />
                   </label>
-                  <div>
-                    <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>
-                      互联端口（禁止使用 47821）
-                    </div>
+                  <label className="field">
+                    <span className="label">互联端口（禁止使用 47821）</span>
                     <input
-                      className="field-input"
+                      className="field-input mono"
                       type="number"
                       value={prefs.protoPort}
                       onChange={(e) =>
                         updatePrefs({ protoPort: Number(e.target.value) || 47841 })
                       }
                     />
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>
-                      自建协调服务器 URL（可选，预留 Headscale）
-                    </div>
+                  </label>
+                  <label className="field">
+                    <span className="label">自建协调服务器 URL（可选，预留 Headscale）</span>
                     <input
-                      className="field-input"
+                      className="field-input mono"
                       placeholder="留空则使用官方免费协调服务"
                       value={prefs.controlUrl}
                       onChange={(e) => updatePrefs({ controlUrl: e.target.value })}
                     />
-                  </div>
+                  </label>
                 </div>
               )}
 
@@ -533,93 +554,65 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
         {prefs.mode === "manual" && (
           <>
             <div className="tsnet-card">
-              <strong>手动连接电脑</strong>
+              <div className="section-title"><Cloud size={17} />手动连接电脑</div>
               {cfg.baseUrl && (
-                <div
-                  style={{
-                    padding: "9px 12px",
-                    borderRadius: 10,
-                    background: "var(--bg-subtle)",
-                    fontSize: 12.5,
-                    color: "var(--ink-secondary)",
-                    wordBreak: "break-all",
-                  }}
-                >
-                  当前地址：<code style={{ color: "var(--ink-primary)" }}>{cfg.baseUrl}</code>
+                <div className="m-connect-addr">
+                  当前地址：<code>{cfg.baseUrl}</code>
                 </div>
               )}
 
               {testResult && (
-                <div
-                  style={{
-                    padding: "10px 12px",
-                    borderRadius: 10,
-                    fontSize: 13,
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                    background: testResult.ok ? "var(--status-ok-bg)" : "var(--status-err-bg)",
-                    color: testResult.ok ? "var(--status-ok)" : "var(--status-err)",
-                  }}
-                >
-                  {testResult.ok ? <CheckCircle2 size={16} /> : <WifiOff size={16} />}
+                <div className={`tsnet-notice ${testResult.ok ? "ok" : "err"}`}>
+                  {testResult.ok ? <CheckCircle2 size={16} style={{ flexShrink: 0 }} /> : <WifiOff size={16} style={{ flexShrink: 0 }} />}
                   <span>{testResult.message}</span>
                 </div>
               )}
 
-                <div style={{ display: "flex", flexDirection: "column", gap: 10, paddingTop: 2 }}>
-                  <div>
-                    <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>
-                      中转服务器地址（Base URL）
-                    </div>
-                    <input
-                      className="field-input"
-                      placeholder="例如：你的云服务器 HTTPS 域名 或 Tailscale 地址:47821"
-                      value={cfg.baseUrl}
-                      onChange={(e) => setCfg({ ...cfg, baseUrl: e.target.value })}
-                    />
-                  </div>
+              <div className="m-connect-stack">
+                <label className="field">
+                  <span className="label">中转服务器地址（Base URL）</span>
+                  <input
+                    className="field-input mono"
+                    placeholder="例如：你的云服务器 HTTPS 域名 或 Tailscale 地址:47821"
+                    value={cfg.baseUrl}
+                    onChange={(e) => setCfg({ ...cfg, baseUrl: e.target.value })}
+                  />
+                </label>
 
-                  <div>
-                    <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>
-                      EDCA 访问令牌（X-EDCA-Token）
-                    </div>
-                    <input
-                      className="field-input"
-                      type="password"
-                      placeholder="填入电脑端 EDCA 的访问令牌"
-                      value={cfg.edcaToken}
-                      onChange={(e) => setCfg({ ...cfg, edcaToken: e.target.value })}
-                    />
-                  </div>
+                <label className="field">
+                  <span className="label">EDCA 访问令牌（X-EDCA-Token）</span>
+                  <input
+                    className="field-input mono"
+                    type="password"
+                    placeholder="填入电脑端 EDCA 的访问令牌"
+                    value={cfg.edcaToken}
+                    onChange={(e) => setCfg({ ...cfg, edcaToken: e.target.value })}
+                  />
+                </label>
 
-                  <div>
-                    <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>
-                      云端网关额外鉴权 Token（可选，Authorization Bearer）
-                    </div>
-                    <input
-                      className="field-input"
-                      type="password"
-                      placeholder="若云服务器 Nginx 配置了独立访问密码可在此填写"
-                      value={cfg.gatewayBearer}
-                      onChange={(e) => setCfg({ ...cfg, gatewayBearer: e.target.value })}
-                    />
-                  </div>
+                <label className="field">
+                  <span className="label">云端网关额外鉴权 Token（可选，Authorization Bearer）</span>
+                  <input
+                    className="field-input mono"
+                    type="password"
+                    placeholder="若云服务器 Nginx 配置了独立访问密码可在此填写"
+                    value={cfg.gatewayBearer}
+                    onChange={(e) => setCfg({ ...cfg, gatewayBearer: e.target.value })}
+                  />
+                </label>
 
-                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                    <button className="btn-primary" disabled={testing} onClick={() => void runConnectTest(cfg)}>
-                      <Wifi size={15} />
-                      {testing ? "正在测试连接..." : "保存并测试连接"}
-                    </button>
-                  </div>
-                </div>
+                <button className="btn btn-primary btn-lg btn-block" disabled={testing} onClick={() => void runConnectTest(cfg)}>
+                  <Wifi size={16} />
+                  {testing ? "正在测试连接..." : "保存并测试连接"}
+                </button>
+              </div>
             </div>
 
             {/* Security Tip */}
-            <div className="tsnet-card" style={{ flexDirection: "row", gap: 10, alignItems: "flex-start" }}>
-              <Shield size={18} color="var(--status-warn)" style={{ flexShrink: 0, marginTop: 2 }} />
-              <div style={{ fontSize: 12.5, color: "var(--ink-secondary)", lineHeight: 1.65 }}>
-                <strong style={{ color: "var(--ink-primary)" }}>远程安全提示：</strong>
+            <div className="tsnet-notice warn">
+              <Shield size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+              <div className="m-connect-note">
+                <strong>远程安全提示：</strong>
                 群聊开启「允许读写代码」后，手机端可远程驱动电脑上的 Codex / Antigravity / DSH 修改本地代码。请务必通过 HTTPS + 独立强鉴权令牌经云服务器中转或使用 Tailscale 私网，电脑端 EDCA 始终只监听 <code>127.0.0.1:47821</code>。
               </div>
             </div>

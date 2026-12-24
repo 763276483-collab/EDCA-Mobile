@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import "../styles/pages-memories.css";
 import {
   ArrowLeft,
   Bookmark,
@@ -364,7 +365,7 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
               ? "请在电脑端「设备互联」中为这台手机开启「允许访问记忆库」权限，或检查私网连接状态。"
               : "请先配置你的云服务器中转地址（或 Tailscale 内网地址）与访问令牌，即可同步浏览电脑端全部记忆。")}
         </div>
-        <button className="btn-primary" onClick={onOpenConnect}>
+        <button className="btn btn-primary" onClick={onOpenConnect}>
           前往设备互联
         </button>
       </div>
@@ -390,8 +391,8 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
       <>
       {/* Left pane: Search & Memory list */}
       <div className="pane-left">
-        <div style={{ padding: 12, borderBottom: "1px solid var(--border-hairline)", display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ display: "flex", gap: 6, alignItems: "center", justifyContent: "space-between" }}>
+        <div className="m-mem-head">
+          <div className="m-mem-head-top">
             <div className="m-view-seg" role="tablist" aria-label="记忆视图切换" style={{ flexShrink: 0 }}>
               <button
                 role="tab"
@@ -406,28 +407,17 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
               </button>
             </div>
             <button
-              className="btn-primary"
-              style={{ padding: "5px 10px", minHeight: 30, fontSize: 12 }}
+              className="btn btn-primary btn-sm"
               onClick={() => setShowAdd(true)}
             >
               <Plus size={14} /> 记一条
             </button>
           </div>
-          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-            <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
-              <Search
-                size={15}
-                style={{
-                  position: "absolute",
-                  left: 10,
-                  top: "50%",
-                  transform: "translateY(-50%)",
-                  color: "var(--ink-muted)",
-                }}
-              />
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <div className="m-mem-search">
+              <Search size={16} />
               <input
                 className="field-input"
-                style={{ paddingLeft: 32, paddingTop: 7, paddingBottom: 7 }}
                 placeholder="语义搜索电脑端记忆..."
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -436,17 +426,17 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
                 }}
               />
             </div>
-            <button className="btn-ghost" onClick={() => void loadMemories()} title="刷新">
+            <button className="btn btn-ghost btn-icon" onClick={() => void loadMemories()} title="刷新" aria-label="刷新">
               <RefreshCw size={15} className={loading ? "spin" : ""} />
             </button>
           </div>
 
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+          <div className="m-mem-filters">
             <select
               className="field-select"
-              style={{ width: "auto", padding: "5px 10px", fontSize: 12 }}
               value={space}
               onChange={(e) => setSpace(e.target.value)}
+              aria-label="记忆空间"
             >
               <option value="all">全部空间</option>
               {spaces.map((s) => (
@@ -455,30 +445,35 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
                 </option>
               ))}
             </select>
-            {(
-              [
-                ["all", "全部"],
-                ["pinned", "置顶"],
-                ["fused", "融合"],
-              ] as const
-            ).map(([k, lbl]) => (
-              <button
-                key={k}
-                className={tab === k ? "badge badge-accent" : "badge"}
-                style={{ cursor: "pointer", padding: "4px 10px" }}
-                onClick={() => setTab(k)}
-              >
-                {lbl}
-              </button>
-            ))}
+            <div className="m-mem-tabs" role="tablist" aria-label="记忆筛选">
+              {(
+                [
+                  ["all", "全部"],
+                  ["pinned", "置顶"],
+                  ["fused", "融合"],
+                ] as const
+              ).map(([k, lbl]) => (
+                <button
+                  key={k}
+                  role="tab"
+                  aria-selected={tab === k}
+                  className={`m-mem-tab ${tab === k ? "active" : ""}`}
+                  onClick={() => setTab(k)}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
           </div>
-          {error && <div style={{ color: "var(--status-err)", fontSize: 12 }}>{error}</div>}
+          {error && <div className="m-mem-error">{error}</div>}
         </div>
 
-        <div className="scroll-y" style={{ padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+        <div className="scroll-y m-mem-list">
           {!loading && items.length === 0 && (
-            <div style={{ textAlign: "center", padding: 32, color: "var(--ink-muted)" }}>
-              暂无匹配的记忆
+            <div className="empty">
+              <div className="empty-icon"><Search size={22} /></div>
+              <div className="empty-title">暂无匹配的记忆</div>
+              <div className="empty-hint">换个关键词，或切换到「全部」筛选再试</div>
             </div>
           )}
           {items.map((m) => {
@@ -486,24 +481,17 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
             return (
               <div
                 key={m.memory_id}
-                className="memory-card-item"
+                className={`memory-card-item m-mem-card ${active ? "active" : ""}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => setSelected(m)}
-                style={{
-                  padding: 12,
-                  borderRadius: 12,
-                  border: `1px solid ${active ? "var(--accent)" : "var(--border-hairline)"}`,
-                  background: active ? "var(--bg-selected)" : "var(--bg-paper)",
-                  cursor: "pointer",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 6,
-                }}
+                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelected(m); } }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <div className="m-mem-card-head">
                   {m.pinned && <Pin size={13} color="var(--accent)" />}
                   {m.category && <span className="badge badge-accent">{m.category}</span>}
                   {m.kind && <span className="badge">{KIND_LABELS[m.kind] || m.kind}</span>}
-                  <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--ink-muted)" }}>
+                  <span className="m-mem-card-date">
                     {(m.updated_at || m.created_at || "").slice(0, 10)}
                   </span>
                 </div>
@@ -511,11 +499,9 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
                   {m.summary}
                 </div>
                 {Array.isArray(m.keywords) && m.keywords.length > 0 && (
-                  <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                  <div className="m-mem-card-kw">
                     {m.keywords.slice(0, 4).map((kw) => (
-                      <span key={kw} style={{ fontSize: 11, color: "var(--ink-muted)" }}>
-                        #{kw}
-                      </span>
+                      <span key={kw}>#{kw}</span>
                     ))}
                   </div>
                 )}
@@ -528,95 +514,47 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
       {/* Center/Right detail pane */}
       <div className="pane-center">
         {!selected ? (
-          <div
-            style={{
-              flex: 1,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "var(--ink-muted)",
-              gap: 8,
-              padding: 24,
-            }}
-          >
-            <Bookmark size={28} />
-            <div>点击左侧任意记忆查看详情</div>
+          <div className="empty" style={{ flex: 1 }}>
+            <div className="empty-icon"><Bookmark size={24} /></div>
+            <div className="empty-title">点击任意记忆查看详情</div>
           </div>
         ) : (
           <>
-            <div
-              style={{
-                padding: "10px 14px",
-                borderBottom: "1px solid var(--border-hairline)",
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                background: "var(--bg-panel)",
-              }}
-            >
+            <div className="m-mem-detail-head">
               <button
-                className="btn-ghost mobile-only-back"
-                style={{ padding: "6px 10px" }}
+                className="btn btn-ghost btn-sm mobile-only-back"
                 onClick={() => setSelected(null)}
               >
                 <ArrowLeft size={16} /> 返回
               </button>
-              <span style={{ fontWeight: 600, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                记忆详情
-              </span>
-              <button className="btn-ghost" onClick={() => void handleTogglePin(selected)}>
-                <Pin size={14} color={selected.pinned ? "var(--accent)" : undefined} />
-                {selected.pinned ? "取消置顶" : "置顶"}
+              <span className="m-mem-detail-title">记忆详情</span>
+              <button className={`btn btn-sm ${selected.pinned ? "btn-primary" : "btn-ghost"}`} onClick={() => void handleTogglePin(selected)}>
+                <Pin size={14} />
+                {selected.pinned ? "已置顶" : "置顶"}
               </button>
-              <button className="btn-danger" onClick={() => void handleDelete(selected)}>
+              <button className="btn btn-danger btn-sm btn-icon" aria-label="删除记忆" onClick={() => void handleDelete(selected)}>
                 <Trash2 size={14} />
               </button>
             </div>
 
-            <div className="scroll-y" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <div className="scroll-y m-mem-detail">
+              <div className="m-mem-chips">
                 {selected.category && <span className="badge badge-accent">{selected.category}</span>}
                 {selected.kind && <span className="badge">{KIND_LABELS[selected.kind] || selected.kind}</span>}
                 {selected.source_agent && <span className="badge">来源: {selected.source_agent}</span>}
                 {selected.created_at && <span className="badge">{selected.created_at.replace("T", " ").slice(0, 16)}</span>}
               </div>
 
-              <div
-                className="memory-detail-text"
-                style={{
-                  background: "var(--bg-paper)",
-                  border: "1px solid var(--border-hairline)",
-                  borderRadius: 12,
-                  padding: 14,
-                  fontSize: 15,
-                  fontWeight: 600,
-                }}
-              >
-                {selected.summary}
-              </div>
+              <div className="memory-detail-text m-mem-summary">{selected.summary}</div>
 
               {selected.verbatim_quote && (
-                <div
-                  className="memory-detail-text"
-                  style={{
-                    background: "var(--bg-panel)",
-                    border: "1px solid var(--border-hairline)",
-                    borderRadius: 12,
-                    padding: 14,
-                    whiteSpace: "pre-wrap",
-                    fontSize: 13.5,
-                    color: "var(--ink-secondary)",
-                  }}
-                >
-                  {selected.verbatim_quote}
-                </div>
+                <div className="memory-detail-text m-mem-quote">{selected.verbatim_quote}</div>
               )}
 
               {Array.isArray(selected.keywords) && selected.keywords.length > 0 && (
                 <div>
-                  <div style={{ fontSize: 12, color: "var(--ink-muted)", marginBottom: 6 }}>语义关键词</div>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <div className="m-mem-section-label">语义关键词</div>
+                  <div className="m-mem-chips">
                     {selected.keywords.map((kw) => (
                       <span key={kw} className="badge badge-accent">
                         #{kw}
@@ -628,8 +566,8 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
 
               {Array.isArray(selected.entities) && selected.entities.length > 0 && (
                 <div>
-                  <div style={{ fontSize: 12, color: "var(--ink-muted)", marginBottom: 6 }}>关联实体</div>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <div className="m-mem-section-label">关联实体</div>
+                  <div className="m-mem-chips">
                     {selected.entities.map((ent) => (
                       <span key={ent} className="badge">
                         {ent}
@@ -651,7 +589,7 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <span>记录新记忆到电脑端 EDCA</span>
-              <button className="btn-ghost" style={{ padding: 6 }} onClick={() => setShowAdd(false)}>
+              <button className="btn btn-ghost btn-icon" aria-label="关闭" onClick={() => setShowAdd(false)}>
                 <X size={16} />
               </button>
             </div>
@@ -676,8 +614,8 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
                 />
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>空间</div>
+                <label className="field">
+                  <span className="label">空间</span>
                   <select className="field-select" value={newSpace} onChange={(e) => setNewSpace(e.target.value)}>
                     {spaces.map((s) => (
                       <option key={s.space_id} value={s.space_id}>
@@ -685,9 +623,9 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
                       </option>
                     ))}
                   </select>
-                </div>
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>分类</div>
+                </label>
+                <label className="field">
+                  <span className="label">分类</span>
                   <select className="field-select" value={newCategory} onChange={(e) => setNewCategory(e.target.value)}>
                     {CATEGORIES.map((c) => (
                       <option key={c} value={c}>
@@ -695,7 +633,7 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
                       </option>
                     ))}
                   </select>
-                </div>
+                </label>
               </div>
               <div>
                 <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>关键词（逗号分隔）</div>
@@ -706,16 +644,16 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
                   onChange={(e) => setNewKeywords(e.target.value)}
                 />
               </div>
-              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+              <label className="m-mem-check">
                 <input type="checkbox" checked={newPinned} onChange={(e) => setNewPinned(e.target.checked)} />
                 置顶此记忆
               </label>
             </div>
             <div className="modal-footer">
-              <button className="btn-ghost" onClick={() => setShowAdd(false)}>
+              <button className="btn btn-ghost" onClick={() => setShowAdd(false)}>
                 取消
               </button>
-              <button className="btn-primary" disabled={saving || !(newText.trim() || newSummary.trim())} onClick={() => void handleCreate()}>
+              <button className="btn btn-primary" disabled={saving || !(newText.trim() || newSummary.trim())} onClick={() => void handleCreate()}>
                 {saving ? "保存中..." : "保存到电脑端"}
               </button>
             </div>

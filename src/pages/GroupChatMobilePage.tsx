@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import "../styles/pages-groupchat.css";
 import {
   ArrowLeft,
   BookmarkPlus,
   CheckCircle2,
+  Clock,
   Code2,
   Crown,
   Loader2,
   Lock,
   MessageSquare,
+  Play,
   Plus,
   RefreshCw,
   Send,
@@ -16,12 +19,15 @@ import {
   UserPlus,
   Users,
   X,
+  Zap,
 } from "lucide-react";
 import {
   AgentModelCatalog,
+  AgentQuotaInfo,
   GroupAgentInfo,
   GroupDetail,
   GroupMember,
+  GroupSchedule,
   GroupSummary,
   LocalAgentSession,
   mobileApi,
@@ -68,11 +74,22 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
   onOpenConnect,
 }) => {
   const [agents, setAgents] = useState<GroupAgentInfo[]>([]);
+  const [quotas, setQuotas] = useState<AgentQuotaInfo[]>([]);
   const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [activeGroupId, setActiveGroupId] = useState<string>("");
   const [detail, setDetail] = useState<GroupDetail | null>(null);
-  const [rightTab, setRightTab] = useState<"members" | "tasks">("members");
+  const [rightTab, setRightTab] = useState<"members" | "tasks" | "schedules">("members");
   const [drawerOpen, setDrawerOpen] = useState(false);
+
+  // Schedule modal state
+  const [showSchedModal, setShowSchedModal] = useState(false);
+  const [schedTitle, setSchedTitle] = useState("");
+  const [schedPrompt, setSchedPrompt] = useState("");
+  const [schedType, setSchedType] = useState<"daily" | "interval" | "once">("once");
+  const [schedDailyTime, setSchedDailyTime] = useState("09:00");
+  const [schedIntervalMins, setSchedIntervalMins] = useState(180);
+  const [schedOnceAt, setSchedOnceAt] = useState("");
+  const [schedSaving, setSchedSaving] = useState(false);
 
   const [inputText, setInputText] = useState("");
   const [targetMemberId, setTargetMemberId] = useState("");
@@ -206,11 +223,22 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
     }
   }, [connected, cacheKey]);
 
+  const loadQuotas = useCallback(async () => {
+    if (!connected) return;
+    try {
+      const res = await mobileApi.groupQuotas();
+      setQuotas(res.quotas || []);
+    } catch {
+      // ignore
+    }
+  }, [connected]);
+
   useEffect(() => {
     if (!connected) return;
     void loadAgents(false);
+    void loadQuotas();
     void loadGroups(false);
-  }, [connected, loadAgents, loadGroups]);
+  }, [connected, loadAgents, loadQuotas, loadGroups]);
 
   useEffect(() => {
     if (activeGroupId) {
@@ -432,23 +460,32 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
     }
   };
 
-  const handleSend = async () => {
+  const handleSend = async (deliveryMode: "queue" | "interject" = "queue") => {
     const txt = inputText.trim();
     if (!connected) {
       setErrorMsg("正在连接电脑，连上后才能发送群聊消息");
       return;
     }
     if (!activeGroupId || !txt || sending) return;
+    const midRun = isRunning;
     setSending(true);
-    setPendingUserMsg(txt);
+    if (!midRun || deliveryMode === "interject") setPendingUserMsg(txt);
     setInputText("");
     setErrorMsg("");
     try {
-      const res = await mobileApi.groupSendMessage(activeGroupId, txt, targetMemberId);
+      const res = await mobileApi.groupSendMessage(activeGroupId, txt, targetMemberId, deliveryMode);
       if (!res.ok) {
         setErrorMsg(res.error || "发送失败");
         setInputText(txt);
       } else {
+        if (midRun) {
+          if (res.delivery_mode === "interject" || res.queued_followup) {
+            setSavedNotice("已插话注入，Agent 下一步优先处理");
+          } else {
+            setSavedNotice(`已加入排队（${res.queue_length ?? 1} 条），任务结束后自动发送`);
+          }
+          window.setTimeout(() => setSavedNotice(""), 2500);
+        }
         if (isTsnetMode && Capacitor.isNativePlatform() && res.run_id) {
           const peerId = loadTsnetPrefs().selectedPeerId;
           if (peerId && watchedRunRef.current !== res.run_id) {
@@ -469,6 +506,78 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
     } finally {
       setSending(false);
       setPendingUserMsg("");
+    }
+  };
+
+  const handlePromoteQueued = async (qid: string) => {
+    if (!activeGroupId) return;
+    try {
+      await mobileApi.groupPromoteQueued(activeGroupId, qid);
+      setSavedNotice(isRunning ? "已转为插话注入" : "已立即发送");
+      window.setTimeout(() => setSavedNotice(""), 2200);
+      await loadDetail(activeGroupId);
+    } catch (e: any) {
+      setErrorMsg(e?.message || "插话失败");
+    }
+  };
+
+  const handleDeleteQueued = async (qid: string) => {
+    if (!activeGroupId) return;
+    try {
+      await mobileApi.groupDeleteQueued(activeGroupId, qid);
+      await loadDetail(activeGroupId);
+    } catch (e: any) {
+      setErrorMsg(e?.message || "撤回失败");
+    }
+  };
+
+  const handleClearQueue = async () => {
+    if (!activeGroupId) return;
+    try {
+      await mobileApi.groupClearQueued(activeGroupId);
+      await loadDetail(activeGroupId);
+    } catch (e: any) {
+      setErrorMsg(e?.message || "清空队列失败");
+    }
+  };
+
+  const openNewScheduleModal = () => {
+    setSchedTitle("");
+    setSchedPrompt("");
+    setSchedType("once");
+    setSchedDailyTime("09:00");
+    setSchedIntervalMins(180);
+    const soon = new Date(Date.now() + 60 * 60 * 1000);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    setSchedOnceAt(`${soon.getFullYear()}-${pad(soon.getMonth() + 1)}-${pad(soon.getDate())}T${pad(soon.getHours())}:${pad(soon.getMinutes())}`);
+    setShowSchedModal(true);
+  };
+
+  const handleSaveSchedule = async () => {
+    if (!activeGroupId || !schedPrompt.trim() || schedSaving) return;
+    setSchedSaving(true);
+    setErrorMsg("");
+    try {
+      const res = await mobileApi.groupCreateSchedule(activeGroupId, {
+        title: schedTitle.trim() || schedPrompt.trim().slice(0, 24),
+        prompt: schedPrompt.trim(),
+        schedule_type: schedType,
+        daily_time: schedDailyTime || "09:00",
+        interval_minutes: Math.max(5, Math.min(10080, Number(schedIntervalMins) || 180)),
+        ...(schedType === "once" && schedOnceAt ? { next_run_at: schedOnceAt } : {}),
+        enabled: true,
+      });
+      if (!res.ok) setErrorMsg(res.error || "保存失败");
+      else {
+        setShowSchedModal(false);
+        setSavedNotice(schedType === "once" ? "已预约单次定点唤醒" : "已创建定时任务");
+        window.setTimeout(() => setSavedNotice(""), 2500);
+        await loadDetail(activeGroupId);
+      }
+    } catch (e: any) {
+      setErrorMsg(e?.message || "保存失败");
+    } finally {
+      setSchedSaving(false);
     }
   };
 
@@ -521,7 +630,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
               ? "请在电脑端「设备互联」中为这台手机开启「允许群聊协作（可调用电脑 Agent）」权限。"
               : "在手机、折叠屏或平板上直接调度电脑端的 Codex、Antigravity 与 DeepSeek Harness 协同写代码。")}
         </div>
-        <button className="btn-primary" onClick={onOpenConnect}>
+        <button className="btn btn-primary" onClick={onOpenConnect}>
           前往设备互联
         </button>
       </div>
@@ -540,35 +649,28 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
     <div className={`split-layout ${activeGroupId ? "has-selection" : ""}`}>
       {/* Left Pane: Group List & PC Agent Status */}
       <div className="pane-left">
-        <div
-          style={{
-            padding: 12,
-            borderBottom: "1px solid var(--border-hairline)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 8,
-          }}
-        >
+        <div className="gc-list-head">
           <div>
-            <div style={{ fontWeight: 700, fontSize: 15 }}>Agent 协作群聊</div>
-            <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+            <div className="gc-list-title">Agent 协作群聊</div>
+            <div className="gc-list-sub">
               {isTsnetMode
                 ? `共 ${groups.length} 个已有群聊`
                 : `电脑端就绪 ${agents.filter((a) => a.installed).length}/${agents.length || 3} 款 CLI`}
             </div>
           </div>
           {!isTsnetMode && (
-            <button className="btn-primary" style={{ padding: "6px 10px", minHeight: 32 }} onClick={() => setShowCreateModal(true)}>
+            <button className="btn btn-primary btn-sm" onClick={() => setShowCreateModal(true)}>
               <Plus size={14} /> 建群
             </button>
           )}
         </div>
 
-        <div className="scroll-y" style={{ padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+        <div className="scroll-y gc-list">
           {groups.length === 0 && (
-            <div style={{ textAlign: "center", padding: 28, color: "var(--ink-muted)" }}>
-              {isTsnetMode ? "电脑端暂无已有群聊" : "还没有群聊，点右上角「建群」开始协作"}
+            <div className="empty">
+              <div className="empty-icon"><MessageSquare size={22} /></div>
+              <div className="empty-title">还没有群聊</div>
+              <div className="empty-hint">{isTsnetMode ? "电脑端暂无已有群聊" : "点右上角「建群」开始协作"}</div>
             </div>
           )}
           {groups.map((g) => {
@@ -576,24 +678,17 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
             return (
               <div
                 key={g.group_id}
+                role="button"
+                tabIndex={0}
                 onClick={() => setActiveGroupId(g.group_id)}
-                style={{
-                  padding: 12,
-                  borderRadius: 12,
-                  border: `1px solid ${active ? "var(--accent)" : "var(--border-hairline)"}`,
-                  background: active ? "var(--bg-selected)" : "var(--bg-paper)",
-                  cursor: "pointer",
-                  display: "flex",
-                  flexDirection: "column",
-                  flexShrink: 0,
-                  gap: 4,
-                }}
+                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setActiveGroupId(g.group_id); } }}
+                className={`gc-group-card ${active ? "active" : ""}`}
               >
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                  <span style={{ fontWeight: 600, fontSize: 14 }}>{g.name}</span>
+                <div className="gc-group-name">
+                  <span>{g.name}</span>
                   {g.status === "running" && <Loader2 size={14} color="var(--accent)" className="spin" />}
                 </div>
-                <div style={{ fontSize: 11.5, color: "var(--ink-muted)", display: "flex", gap: 8 }}>
+                <div className="gc-group-meta">
                   <span>{g.member_count || 0} 成员</span>
                   <span>·</span>
                   <span>{g.access_mode === "read_only" ? "只读模式" : "允许读写代码"}</span>
@@ -603,31 +698,43 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
           })}
         </div>
 
-        {!isTsnetMode && (
-          <div
-            style={{
-              padding: 10,
-              borderTop: "1px solid var(--border-hairline)",
-              display: "flex",
-              flexDirection: "column",
-              gap: 4,
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 11.5, color: "var(--ink-muted)" }}>
-              <span>电脑端可拉入 Agent</span>
+        {connected && (
+          <div className="gc-quota">
+            <div className="gc-quota-head">
+              <span>电脑端额度与 Agent</span>
               <button
-                style={{ border: "none", background: "transparent", color: "var(--ink-secondary)", cursor: "pointer" }}
-                onClick={() => void loadAgents(true)}
+                className="btn btn-ghost btn-sm btn-icon"
+                aria-label="刷新额度"
+                onClick={() => { void loadAgents(true); void loadQuotas(); }}
               >
-                <RefreshCw size={12} />
+                <RefreshCw size={13} />
               </button>
             </div>
-            {agents.map((a) => (
-              <div key={a.agent_type} style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}>
-                <span>{a.display_name}</span>
-                <span style={{ color: a.installed ? "var(--status-ok)" : "var(--ink-muted)" }}>
-                  {a.installed ? "已就绪" : "未安装"}
-                </span>
+            {(quotas.length > 0 ? quotas : agents.map((a) => ({ ...a, local_session_count: 0, quota_available: false, quota_status: "", quota_rows: [] }))).map((q) => (
+              <div key={q.agent_type} className="gc-quota-item">
+                <div className="gc-quota-row">
+                  <span className="gc-quota-name">
+                    <span>{q.display_name}</span>
+                    {"plan_type" in q && q.plan_type && (
+                      <span className="badge" style={{ background: "var(--accent-soft)", color: "var(--accent)", textTransform: "capitalize" }}>
+                        {q.plan_type}
+                      </span>
+                    )}
+                  </span>
+                  <span className="gc-quota-status" style={{ color: q.installed ? "var(--status-ok)" : "var(--ink-muted)" }}>
+                    {q.installed ? "已就绪" : "未安装"}
+                  </span>
+                </div>
+                {q.installed && q.quota_available && q.quota_rows && q.quota_rows.length > 0 && (
+                  <div className="gc-quota-grid">
+                    {q.quota_rows.map((row, idx) => (
+                      <div key={idx} className="gc-quota-cell">
+                        <span>{row.label}</span>
+                        <strong>{row.remaining}</strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -637,44 +744,23 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
       {/* Center Pane: Chat Stream & Composer */}
       <div className="pane-center">
         {!detail ? (
-          <div
-            style={{
-              flex: 1,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "var(--ink-muted)",
-              gap: 8,
-              padding: 24,
-            }}
-          >
-            <MessageSquare size={28} />
-            <div>选择一个群聊开始远程协作</div>
+          <div className="empty" style={{ flex: 1 }}>
+            <div className="empty-icon"><MessageSquare size={24} /></div>
+            <div className="empty-title">选择一个群聊开始远程协作</div>
           </div>
         ) : (
           <>
             {/* Group Header */}
-            <div
-              style={{
-                padding: "10px 12px",
-                borderBottom: "1px solid var(--border-hairline)",
-                background: "var(--bg-panel)",
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                flexWrap: "wrap",
-              }}
-            >
+            <div className="gc-chat-head">
               <button
-                className="btn-ghost mobile-only-back"
-                style={{ padding: "6px 10px" }}
+                className="btn btn-ghost btn-icon mobile-only-back"
+                aria-label="返回群聊列表"
                 onClick={() => setActiveGroupId("")}
               >
-                <ArrowLeft size={16} />
+                <ArrowLeft size={17} />
               </button>
-              <div style={{ flex: 1, minWidth: 120 }}>
-                <div style={{ fontWeight: 700, fontSize: 15, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <div className="gc-chat-title">
+                <div className="gc-chat-name">
                   <span>{detail.group.name}</span>
                   {isTsnetMode ? (
                     <span className={detail.group.access_mode === "read_only" ? "badge badge-warn" : "badge badge-accent"}>
@@ -693,40 +779,37 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                     </button>
                   )}
                 </div>
-                <div style={{ fontSize: 11, color: "var(--ink-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                <div className="gc-chat-path">
                   {detail.group.workspace_dir}
                 </div>
               </div>
               {isRunning && (
-                <button className="btn-danger" style={{ padding: "6px 10px", minHeight: 32 }} onClick={() => void handleCancelRun()}>
+                <button className="btn btn-danger btn-sm" onClick={() => void handleCancelRun()}>
                   <Square size={12} /> 停止
                 </button>
               )}
               <button
-                className="btn-ghost drawer-toggle-btn"
-                style={{ padding: "6px 10px", minHeight: 32 }}
+                className="btn btn-ghost btn-sm drawer-toggle-btn"
                 onClick={() => setDrawerOpen(true)}
               >
                 <Users size={15} /> {detail.members.length}
               </button>
             </div>
 
-            {errorMsg && (
-              <div style={{ padding: "8px 12px", background: "var(--status-err-bg)", color: "var(--status-err)", fontSize: 12.5 }}>
-                {errorMsg}
-              </div>
-            )}
+            {errorMsg && <div className="gc-notice err">{errorMsg}</div>}
             {savedNotice && (
-              <div style={{ padding: "8px 12px", background: "var(--status-ok-bg)", color: "var(--status-ok)", fontSize: 12.5, display: "flex", alignItems: "center", gap: 6 }}>
+              <div className="gc-notice ok">
                 <CheckCircle2 size={14} /> {savedNotice}
               </div>
             )}
 
             {/* Chat Messages */}
-            <div className="scroll-y" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 12 }}>
+            <div className="scroll-y gc-messages">
               {detail.messages.length === 0 && (
-                <div style={{ textAlign: "center", padding: 32, color: "var(--ink-muted)" }}>
-                  拉入 Agent 成员后，直接发任务目标，主 Agent 会自动拆解并派发给子 Agent。
+                <div className="empty">
+                  <div className="empty-icon"><MessageSquare size={22} /></div>
+                  <div className="empty-title">还没有消息</div>
+                  <div className="empty-hint">拉入 Agent 成员后，直接发任务目标，主 Agent 会自动拆解并派发给子 Agent。</div>
                 </div>
               )}
               {detail.messages.map((msg) => {
@@ -734,31 +817,21 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                 return (
                   <div key={msg.message_id} className={`msg-row ${msg.sender_type}`}>
                     {msg.sender_type !== "system" && (
-                      <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--ink-secondary)" }}>
-                        <strong style={{ color: "var(--ink-primary)" }}>{msg.sender_name}</strong>
+                      <div className="gc-msg-meta">
+                        <strong>{msg.sender_name}</strong>
                         {msg.role_badge && <span className="badge badge-warn">{msg.role_badge}</span>}
                         {ab && (
                           <span className="badge" style={{ color: ab.color, borderColor: `${ab.color}55` }}>
                             {ab.label}
                           </span>
                         )}
-                        <span style={{ color: "var(--ink-muted)" }}>{(msg.created_at || "").slice(11, 19)}</span>
+                        <time>{(msg.created_at || "").slice(11, 19)}</time>
                       </div>
                     )}
                     <div className="msg-bubble">{msg.content}</div>
                     {msg.sender_type === "agent" && canMemory && (
                       <button
-                        style={{
-                          border: "none",
-                          background: "transparent",
-                          color: "var(--ink-muted)",
-                          fontSize: 11.5,
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 4,
-                          cursor: "pointer",
-                          padding: "2px 4px",
-                        }}
+                        className="gc-msg-action"
                         onClick={() => void handleSaveToMemory(msg.message_id)}
                       >
                         <BookmarkPlus size={12} /> 存入 EDCA 记忆
@@ -769,7 +842,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
               })}
               {pendingUserMsg && (
                 <div className="msg-row user" style={{ opacity: 0.85 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--ink-muted)" }}>
+                  <div className="gc-msg-meta">
                     <span>正在发送…</span>
                   </div>
                   <div className="msg-bubble">{pendingUserMsg}</div>
@@ -815,20 +888,10 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
             </div>
 
             {/* Composer */}
-            <div
-              style={{
-                padding: "10px 12px",
-                borderTop: "1px solid var(--border-hairline)",
-                background: "var(--bg-panel)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 8,
-              }}
-            >
-              <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 2 }}>
+            <div className="gc-composer">
+              <div className="gc-targets">
                 <button
-                  className={!targetMemberId ? "badge badge-accent" : "badge"}
-                  style={{ cursor: "pointer", whiteSpace: "nowrap", padding: "4px 10px" }}
+                  className={`gc-target ${!targetMemberId ? "active" : ""}`}
                   onClick={() => setTargetMemberId("")}
                 >
                   全群（主 Agent 统筹）
@@ -836,31 +899,95 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                 {detail.members.map((m) => (
                   <button
                     key={m.member_id}
-                    className={targetMemberId === m.member_id ? "badge badge-accent" : "badge"}
-                    style={{ cursor: "pointer", whiteSpace: "nowrap", padding: "4px 10px" }}
+                    className={`gc-target ${targetMemberId === m.member_id ? "active" : ""}`}
                     onClick={() => setTargetMemberId(m.member_id)}
                   >
                     @{m.display_name}
                   </button>
                 ))}
               </div>
-              <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+              {/* Antigravity-style Queued Messages Tray */}
+              {(detail.queued_messages || []).length > 0 && (
+                <div className="gc-queue">
+                  <div className="gc-queue-head">
+                    <span>
+                      <Clock size={11} /> 待发送队列（{(detail.queued_messages || []).length}）
+                    </span>
+                    <button
+                      className="gc-link-btn"
+                      onClick={() => void handleClearQueue()}
+                    >
+                      清空
+                    </button>
+                  </div>
+                  {(detail.queued_messages || []).map((qm, idx) => (
+                    <div key={qm.queue_id} className="gc-queue-item">
+                      <span className="idx">#{idx + 1}</span>
+                      <span className="txt">
+                        {qm.content}
+                      </span>
+                      <button
+                        className="gc-link-btn warn"
+                        onClick={() => void handlePromoteQueued(qm.queue_id)}
+                      >
+                        <Zap size={11} /> 插话
+                      </button>
+                      <button
+                        className="gc-link-btn"
+                        aria-label="删除排队消息"
+                        onClick={() => void handleDeleteQueued(qm.queue_id)}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="gc-send-row">
                 <textarea
                   className="field-textarea"
                   rows={2}
-                  style={{ resize: "none", minHeight: 44 }}
-                  placeholder={targetMemberId ? "直接向选中的 Agent 发指令..." : "输入任务目标，主 Agent 会拆解分工..."}
+                  placeholder={
+                    isRunning
+                      ? "协作运行中：可排队等待自动发送，或点「插话」立即注入..."
+                      : targetMemberId
+                      ? "直接向选中的 Agent 发指令..."
+                      : "输入任务目标，主 Agent 会拆解分工..."
+                  }
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
                 />
-                <button
-                  className="btn-primary"
-                  style={{ height: 44, padding: "0 16px" }}
-                  disabled={sending || isRunning || !inputText.trim()}
-                  onClick={() => void handleSend()}
-                >
-                  <Send size={15} />
-                </button>
+                {isRunning ? (
+                  <div className="gc-send-col">
+                    <button
+                      type="button"
+                      className="gc-interject"
+                      disabled={sending || !inputText.trim()}
+                      onClick={() => void handleSend("interject")}
+                    >
+                      <Zap size={11} /> 插话
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      style={{ height: 28, minHeight: 28, padding: "0 10px", fontSize: 11.5 }}
+                      disabled={sending || !inputText.trim()}
+                      onClick={() => void handleSend("queue")}
+                    >
+                      <Clock size={11} /> 排队
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    className="btn btn-primary"
+                    style={{ height: 46, minHeight: 46, width: 46, padding: 0 }}
+                    aria-label="发送"
+                    disabled={sending || !inputText.trim()}
+                    onClick={() => void handleSend("queue")}
+                  >
+                    <Send size={15} />
+                  </button>
+                )}
               </div>
             </div>
           </>
@@ -870,61 +997,57 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
       {/* Right Pane (Persistent on Tablet >=1100px, Slide-over Drawer on Phone & Foldable) */}
       {drawerOpen && <div className="drawer-backdrop" onClick={() => setDrawerOpen(false)} />}
       <div className={`pane-right ${drawerOpen ? "drawer-open" : ""}`}>
-        <div
-          style={{
-            padding: "10px 12px",
-            borderBottom: "1px solid var(--border-hairline)",
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-          }}
-        >
-          <button
-            className={rightTab === "members" ? "btn-primary" : "btn-ghost"}
-            style={{ flex: 1, minHeight: 32, padding: "4px 8px", fontSize: 12.5 }}
-            onClick={() => setRightTab("members")}
-          >
-            群成员 ({detail?.members.length || 0})
-          </button>
-          <button
-            className={rightTab === "tasks" ? "btn-primary" : "btn-ghost"}
-            style={{ flex: 1, minHeight: 32, padding: "4px 8px", fontSize: 12.5 }}
-            onClick={() => setRightTab("tasks")}
-          >
-            分工任务 ({detail?.tasks.length || 0})
-          </button>
+        <div className="gc-side-head">
+          <div className="segmented" role="tablist" aria-label="群聊信息">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rightTab === "members"}
+              className={`segmented-btn ${rightTab === "members" ? "active" : ""}`}
+              onClick={() => setRightTab("members")}
+            >
+              成员 {detail?.members.length || 0}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rightTab === "tasks"}
+              className={`segmented-btn ${rightTab === "tasks" ? "active" : ""}`}
+              onClick={() => setRightTab("tasks")}
+            >
+              分工 {detail?.tasks.length || 0}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rightTab === "schedules"}
+              className={`segmented-btn ${rightTab === "schedules" ? "active" : ""}`}
+              onClick={() => setRightTab("schedules")}
+            >
+              定时 {detail?.schedules?.length || 0}
+            </button>
+          </div>
           {drawerOpen && (
-            <button className="btn-ghost" style={{ padding: 6, minHeight: 32 }} onClick={() => setDrawerOpen(false)}>
+            <button className="btn btn-ghost btn-icon" aria-label="关闭" onClick={() => setDrawerOpen(false)}>
               <X size={15} />
             </button>
           )}
         </div>
 
-        <div className="scroll-y" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+        <div className="scroll-y gc-side-list">
           {rightTab === "members" ? (
             <>
               {!isTsnetMode && (
-                <button className="btn-primary" style={{ width: "100%" }} disabled={!detail} onClick={openAddMember}>
+                <button className="btn btn-primary btn-block" disabled={!detail} onClick={openAddMember}>
                   <UserPlus size={15} /> 拉入 Agent 聊天（选已有会话）
                 </button>
               )}
               {(detail?.members || []).map((m) => {
                 const ab = AGENT_BADGE[m.agent_type];
                 return (
-                  <div
-                    key={m.member_id}
-                    style={{
-                      padding: 12,
-                      borderRadius: 12,
-                      border: `1px solid ${m.role === "lead" ? "rgba(251,191,36,0.45)" : "var(--border-hairline)"}`,
-                      background: "var(--bg-paper)",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 6,
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 5, fontWeight: 600 }}>
+                  <div key={m.member_id} className={`gc-card ${m.role === "lead" ? "lead" : ""}`}>
+                    <div className="gc-card-head">
+                      <div className="gc-card-name">
                         {m.role === "lead" && <Crown size={14} color="var(--status-warn)" />}
                         <span>{m.display_name}</span>
                       </div>
@@ -935,17 +1058,16 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                       )}
                     </div>
                     {m.model_override && (
-                      <div style={{ fontSize: 11.5, color: "var(--accent)" }}>模型：{m.model_override}</div>
+                      <div className="gc-card-line model">模型：{m.model_override}</div>
                     )}
-                    <div style={{ fontSize: 11.5, color: "var(--ink-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <div className="gc-card-line">
                       会话：{m.session_id ? `${m.session_id.slice(0, 18)}…` : "新建（首次发言自动绑定）"}
                     </div>
                     {!isTsnetMode && (
-                      <div style={{ display: "flex", gap: 6, marginTop: 2 }}>
+                      <div className="gc-card-actions">
                         {m.role !== "lead" && (
                           <button
-                            className="btn-ghost"
-                            style={{ fontSize: 11.5, padding: "4px 8px", minHeight: 28 }}
+                            className="btn btn-ghost btn-sm"
                             onClick={async () => {
                               await mobileApi.groupUpdateMember(activeGroupId, m.member_id, { role: "lead" });
                               await loadDetail(activeGroupId);
@@ -955,15 +1077,13 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                           </button>
                         )}
                         <button
-                          className="btn-ghost"
-                          style={{ fontSize: 11.5, padding: "4px 8px", minHeight: 28 }}
+                          className="btn btn-ghost btn-sm"
                           onClick={() => openEditMember(m)}
                         >
                           编辑 / 选模型
                         </button>
                         <button
-                          className="btn-danger"
-                          style={{ fontSize: 11.5, padding: "4px 8px", minHeight: 28, marginLeft: "auto" }}
+                          className="btn btn-danger btn-sm"
                           onClick={async () => {
                             await mobileApi.groupRemoveMember(activeGroupId, m.member_id);
                             await loadDetail(activeGroupId);
@@ -977,36 +1097,114 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                 );
               })}
             </>
-          ) : (
+          ) : rightTab === "tasks" ? (
             <>
               {(detail?.tasks || []).length === 0 && (
-                <div style={{ textAlign: "center", padding: 28, color: "var(--ink-muted)" }}>
-                  主 Agent 派发子任务后会显示在这里
+                <div className="empty">
+                  <div className="empty-title">暂无分工</div>
+                  <div className="empty-hint">主 Agent 派发子任务后会显示在这里</div>
                 </div>
               )}
               {(detail?.tasks || []).map((t) => (
-                <div
-                  key={t.task_id}
-                  style={{
-                    padding: 12,
-                    borderRadius: 12,
-                    border: "1px solid var(--border-hairline)",
-                    background: "var(--bg-paper)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 4,
-                  }}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                    <strong style={{ fontSize: 13 }}>{t.title}</strong>
+                <div key={t.task_id} className="gc-card">
+                  <div className="gc-card-head">
+                    <strong className="gc-card-title">{t.title}</strong>
                     <span className="badge badge-accent">{t.status}</span>
                   </div>
-                  <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                  <div className="gc-card-line">
                     执行者：{t.assignee_name} · 第 {t.round_index} 轮
                   </div>
-                  <div style={{ fontSize: 12.5, color: "var(--ink-secondary)" }}>{t.instruction}</div>
+                  <div className="gc-card-text">{t.instruction}</div>
                 </div>
               ))}
+            </>
+          ) : (
+            <>
+              {detail && (
+                <label className="gc-check">
+                  <input
+                    type="checkbox"
+                    checked={detail.group.policy?.quota_auto_wakeup !== false}
+                    onChange={async (e) => {
+                      try {
+                        await mobileApi.groupUpdatePolicy(detail.group.group_id, {
+                          quota_auto_wakeup: e.target.checked,
+                        });
+                        setSavedNotice(e.target.checked ? "已开启额度不足自动唤醒" : "已关闭自动唤醒");
+                        window.setTimeout(() => setSavedNotice(""), 2200);
+                        await loadDetail(detail.group.group_id);
+                      } catch (err: any) {
+                        setErrorMsg(err?.message || "更新失败");
+                      }
+                    }}
+                    style={{ marginTop: 2 }}
+                  />
+                  <div className="gc-check-text">
+                    <strong>额度不足自动定点唤醒</strong>
+                    <span>
+                      限流或额度耗尽时自动读取重置时间并预约单次唤醒继续工作
+                    </span>
+                  </div>
+                </label>
+              )}
+              <button className="btn btn-primary btn-block" disabled={!detail} onClick={openNewScheduleModal}>
+                <Clock size={14} /> 新建定时 / 定点唤醒
+              </button>
+              {(detail?.schedules || []).map((s: GroupSchedule) => {
+                const freqLabel =
+                  s.schedule_type === "once"
+                    ? "单次定点唤醒"
+                    : s.schedule_type === "daily"
+                    ? `每天 ${s.daily_time}`
+                    : s.interval_minutes % 60 === 0
+                    ? `每 ${s.interval_minutes / 60} 小时`
+                    : `每 ${s.interval_minutes} 分钟`;
+                return (
+                  <div key={s.schedule_id} className={`gc-card ${s.enabled ? "on" : "off"}`}>
+                    <div className="gc-card-head">
+                      <strong className="gc-card-title">{s.title}</strong>
+                      <button
+                        className={`btn btn-sm ${s.enabled ? "btn-primary" : "btn-ghost"}`}
+                        style={{ minHeight: 24, padding: "2px 9px", fontSize: 11 }}
+                        onClick={async () => {
+                          await mobileApi.groupUpdateSchedule(activeGroupId, s.schedule_id, { enabled: !s.enabled });
+                          await loadDetail(activeGroupId);
+                        }}
+                      >
+                        {s.enabled ? "开启" : "暂停"}
+                      </button>
+                    </div>
+                    <div className="gc-card-line model">{freqLabel}</div>
+                    {s.enabled && s.next_run_at && (
+                      <div className="gc-card-line">
+                        下次：{s.next_run_at.replace("T", " ").slice(0, 16)}
+                      </div>
+                    )}
+                    <div className="gc-card-text">{s.prompt}</div>
+                    <div className="gc-card-actions">
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        onClick={async () => {
+                          await mobileApi.groupRunScheduleNow(activeGroupId, s.schedule_id);
+                          await loadDetail(activeGroupId);
+                        }}
+                      >
+                        <Play size={11} /> 立即执行
+                      </button>
+                      <button
+                        className="btn btn-danger btn-sm"
+                        aria-label="删除定时"
+                        onClick={async () => {
+                          await mobileApi.groupDeleteSchedule(activeGroupId, s.schedule_id);
+                          await loadDetail(activeGroupId);
+                        }}
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </>
           )}
         </div>
@@ -1018,48 +1216,48 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <span>新建 Agent 协作群聊</span>
-              <button className="btn-ghost" style={{ padding: 6 }} onClick={() => setShowCreateModal(false)}>
+              <button className="btn btn-ghost btn-icon" onClick={() => setShowCreateModal(false)}>
                 <X size={16} />
               </button>
             </div>
             <div className="modal-body">
-              <div>
-                <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>群聊名称</div>
+              <label className="field">
+                <span className="label">群聊名称</span>
                 <input className="field-input" placeholder="例如：EDCA 移动端开发群" value={newName} onChange={(e) => setNewName(e.target.value)} />
-              </div>
-              <div>
-                <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>电脑端工作区目录</div>
+              </label>
+              <label className="field">
+                <span className="label">电脑端工作区目录</span>
                 <input className="field-input" value={newWorkspace} onChange={(e) => setNewWorkspace(e.target.value)} />
-              </div>
+              </label>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>代码权限</div>
+                <label className="field">
+                  <span className="label">代码权限</span>
                   <select className="field-select" value={newAccessMode} onChange={(e) => setNewAccessMode(e.target.value as any)}>
                     <option value="workspace_write">允许读写代码</option>
                     <option value="read_only">仅只读讨论</option>
                   </select>
-                </div>
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>最多分工轮次</div>
+                </label>
+                <label className="field">
+                  <span className="label">最多分工轮次</span>
                   <select className="field-select" value={newMaxRounds} onChange={(e) => setNewMaxRounds(Number(e.target.value))}>
                     {[1, 2, 3, 4, 5].map((n) => (
                       <option key={n} value={n}>{n} 轮</option>
                     ))}
                   </select>
-                </div>
+                </label>
               </div>
-              <div>
-                <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>关联记忆空间</div>
+              <label className="field">
+                <span className="label">关联记忆空间</span>
                 <select className="field-select" value={newSpaceId} onChange={(e) => setNewSpaceId(e.target.value)}>
                   {spaces.map((s) => (
                     <option key={s.space_id} value={s.space_id}>{s.name}</option>
                   ))}
                 </select>
-              </div>
+              </label>
             </div>
             <div className="modal-footer">
-              <button className="btn-ghost" onClick={() => setShowCreateModal(false)}>取消</button>
-              <button className="btn-primary" disabled={!newName.trim()} onClick={() => void handleCreateGroup()}>创建</button>
+              <button className="btn btn-ghost" onClick={() => setShowCreateModal(false)}>取消</button>
+              <button className="btn btn-primary" disabled={!newName.trim()} onClick={() => void handleCreateGroup()}>创建</button>
             </div>
           </div>
         </div>
@@ -1071,7 +1269,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <span>{editingMember ? "编辑成员 / 切换模型" : "拉入 Agent 聊天"}</span>
-              <button className="btn-ghost" style={{ padding: 6 }} onClick={() => setShowMemberModal(false)}>
+              <button className="btn btn-ghost btn-icon" onClick={() => setShowMemberModal(false)}>
                 <X size={16} />
               </button>
             </div>
@@ -1102,17 +1300,17 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
               )}
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>群内昵称</div>
+                <label className="field">
+                  <span className="label">群内昵称</span>
                   <input className="field-input" placeholder="例如：gpt指挥" value={pickDisplayName} onChange={(e) => setPickDisplayName(e.target.value)} />
-                </div>
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>角色</div>
+                </label>
+                <label className="field">
+                  <span className="label">角色</span>
                   <select className="field-select" value={pickRole} onChange={(e) => setPickRole(e.target.value as any)}>
                     <option value="lead">主 Agent（统筹分工）</option>
                     <option value="worker">子 Agent（执行任务）</option>
                   </select>
-                </div>
+                </label>
               </div>
 
               <div>
@@ -1134,14 +1332,14 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
               </div>
 
               {pickAgentType === "codex" && allowedEfforts.length > 0 && (
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>Codex 推理强度</div>
+                <label className="field">
+                  <span className="label">Codex 推理强度</span>
                   <select className="field-select" value={pickEffort} onChange={(e) => setPickEffort(e.target.value)}>
                     {allowedEfforts.map((opt) => (
                       <option key={opt.id || "default"} value={opt.id}>{opt.label}</option>
                     ))}
                   </select>
-                </div>
+                </label>
               )}
 
               <div>
@@ -1168,8 +1366,58 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
               </div>
             </div>
             <div className="modal-footer">
-              <button className="btn-ghost" onClick={() => setShowMemberModal(false)}>取消</button>
-              <button className="btn-primary" onClick={() => void handleSaveMember()}>保存</button>
+              <button className="btn btn-ghost" onClick={() => setShowMemberModal(false)}>取消</button>
+              <button className="btn btn-primary" onClick={() => void handleSaveMember()}>保存</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Schedule / Wakeup Modal */}
+      {showSchedModal && (
+        <div className="modal-backdrop" onClick={() => setShowSchedModal(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <span>新建定时 / 定点唤醒</span>
+              <button className="btn btn-ghost btn-icon" onClick={() => setShowSchedModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <label className="field">
+                <span className="label">名称</span>
+                <input className="field-input" placeholder="如：额度恢复后继续推进" value={schedTitle} onChange={(e) => setSchedTitle(e.target.value)} />
+              </label>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+                {([["once", "单次唤醒"], ["daily", "每天定时"], ["interval", "每隔时间"]] as const).map(([k, lbl]) => (
+                  <button key={k} className={schedType === k ? "btn-primary" : "btn-ghost"} style={{ fontSize: 12, padding: "6px 4px" }} onClick={() => setSchedType(k)}>
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              {schedType === "once" ? (
+                <div>
+                  <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>唤醒时间</div>
+                  <input type="datetime-local" className="field-input" value={schedOnceAt} onChange={(e) => setSchedOnceAt(e.target.value)} />
+                </div>
+              ) : schedType === "daily" ? (
+                <div>
+                  <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>每天执行时间</div>
+                  <input type="time" className="field-input" value={schedDailyTime} onChange={(e) => setSchedDailyTime(e.target.value)} />
+                </div>
+              ) : (
+                <div>
+                  <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>间隔分钟（5～10080）</div>
+                  <input type="number" className="field-input" min={5} max={10080} value={schedIntervalMins} onChange={(e) => setSchedIntervalMins(Number(e.target.value))} />
+                </div>
+              )}
+              <label className="field">
+                <span className="label">指令内容</span>
+                <textarea className="field-textarea" rows={3} placeholder="到点自动发给群聊的指令…" value={schedPrompt} onChange={(e) => setSchedPrompt(e.target.value)} />
+              </label>
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-ghost" onClick={() => setShowSchedModal(false)}>取消</button>
+              <button className="btn btn-primary" disabled={schedSaving || !schedPrompt.trim()} onClick={() => void handleSaveSchedule()}>保存</button>
             </div>
           </div>
         </div>

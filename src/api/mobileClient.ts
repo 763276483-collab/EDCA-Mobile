@@ -69,6 +69,154 @@ export interface AgentModelCatalog {
   error?: string;
 }
 
+export interface GroupPolicy {
+  quota_auto_wakeup?: boolean;
+  quota_wakeup_buffer_minutes?: number;
+  quota_fallback_wait_minutes?: number;
+  extra_workspaces?: string[];
+  allow_network?: boolean;
+  confirm_tool_install?: boolean;
+  agent_timeout_minutes?: number;
+  watchdog_check_minutes?: number;
+  full_access_confirmed?: boolean;
+}
+
+export interface AgentQuotaInfo {
+  agent_type: "codex" | "antigravity" | "dsh";
+  display_name: string;
+  installed: boolean;
+  version: string;
+  local_session_count: number;
+  quota_available: boolean;
+  quota_status: string;
+  quota_source?: string;
+  quota_stale?: boolean;
+  plan_type?: string;
+  quota_rows?: Array<{ label: string; remaining: string; reset_at?: string }>;
+}
+
+export interface QueuedGroupMessage {
+  queue_id: string;
+  content: string;
+  target_member_id?: string;
+  mode?: string;
+  created_at: string;
+}
+
+export interface GroupSchedule {
+  schedule_id: string;
+  group_id: string;
+  title: string;
+  prompt: string;
+  target_member_id: string;
+  schedule_type: "daily" | "interval" | "once";
+  daily_time: string;
+  interval_minutes: number;
+  enabled: boolean;
+  advance_goals?: boolean;
+  next_run_at: string;
+  last_run_at: string;
+  last_status: string;
+  last_error: string;
+  run_count: number;
+}
+
+export type UsageSourceKey = "all" | "codex" | "antigravity" | "dsh";
+
+export interface UsageDailyPoint {
+  day: string;
+  tokens: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens: number;
+  reasoning_tokens: number;
+  events: number;
+  cost_usd: number;
+  cost_cny: number;
+}
+
+export interface UsageModelRow {
+  model: string;
+  source: string;
+  source_label: string;
+  tokens: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens: number;
+  reasoning_tokens: number;
+  events: number;
+  cost_usd: number;
+  cost_cny: number;
+}
+
+export interface UsageSourceSummary {
+  source: "codex" | "antigravity" | "dsh";
+  label: string;
+  tokens: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens: number;
+  reasoning_tokens: number;
+  events: number;
+  active_days: number;
+  cost_usd: number;
+  cost_cny: number;
+  file_count: number;
+  available: boolean;
+}
+
+export interface UsageReport {
+  ok: boolean;
+  updated_at: string;
+  scan_stats: {
+    files_scanned?: number;
+    files_removed?: number;
+    files_total?: number;
+    scan_ms?: number;
+    by_source_files?: Record<string, number>;
+  };
+  available_years: number[];
+  year: number;
+  source: UsageSourceKey;
+  totals: {
+    total_tokens: number;
+    input_tokens: number;
+    cached_input_tokens: number;
+    cache_write_input_tokens: number;
+    output_tokens: number;
+    reasoning_output_tokens: number;
+    unsplit_tokens: number;
+    event_count: number;
+    active_days: number;
+    cost_usd: number;
+    cost_cny: number;
+    priced_tokens_ratio: number;
+  };
+  daily: UsageDailyPoint[];
+  models: UsageModelRow[];
+  sources: UsageSourceSummary[];
+  dsh_account: {
+    available: boolean;
+    balance_cny?: number | null;
+    today_usage_cny?: number | null;
+    day_start_cny?: number | null;
+    date?: string;
+  };
+  dsh_split: {
+    available: boolean;
+    sessions?: number;
+    input_tokens?: number;
+    output_tokens?: number;
+    cache_read_tokens?: number;
+    total_tokens?: number;
+    cache_hit_ratio?: number;
+  };
+  pricing_info: {
+    date: string;
+    note: string;
+  };
+}
+
 export interface GroupSummary {
   group_id: string;
   name: string;
@@ -81,6 +229,7 @@ export interface GroupSummary {
   status: string;
   member_count?: number;
   message_count?: number;
+  policy?: GroupPolicy;
   active_run?: {
     run_id: string;
     phase: string;
@@ -146,6 +295,8 @@ export interface GroupDetail {
   members: GroupMember[];
   messages: GroupMessage[];
   tasks: GroupTask[];
+  schedules?: GroupSchedule[];
+  queued_messages?: QueuedGroupMessage[];
   active_run: GroupSummary["active_run"];
   incremental?: boolean;
 }
@@ -341,12 +492,94 @@ export const mobileApi = {
       "DELETE",
       `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}`
     ),
-  groupSendMessage: (groupId: string, content: string, targetMemberId?: string) =>
-    req<{ ok: boolean; run_id?: string; error?: string }>(
+  groupSendMessage: (
+    groupId: string,
+    content: string,
+    targetMemberId?: string,
+    deliveryMode: "queue" | "interject" = "queue"
+  ) =>
+    req<{
+      ok: boolean;
+      run_id?: string;
+      queued?: boolean;
+      queued_followup?: boolean;
+      delivery_mode?: string;
+      queue_length?: number;
+      queued_messages?: QueuedGroupMessage[];
+      error?: string;
+    }>(
       "POST",
       `/api/groups/${encodeURIComponent(groupId)}/messages`,
-      { content, target_member_id: targetMemberId || "" }
+      { content, target_member_id: targetMemberId || "", delivery_mode: deliveryMode }
     ),
+  groupDeleteQueued: (groupId: string, queueId: string) =>
+    req<{ ok: boolean; queued_messages?: QueuedGroupMessage[]; error?: string }>(
+      "DELETE",
+      `/api/groups/${encodeURIComponent(groupId)}/queue/${encodeURIComponent(queueId)}`
+    ),
+  groupPromoteQueued: (groupId: string, queueId: string) =>
+    req<{ ok: boolean; run_id?: string; error?: string }>(
+      "POST",
+      `/api/groups/${encodeURIComponent(groupId)}/queue/${encodeURIComponent(queueId)}/promote`,
+      {}
+    ),
+  groupClearQueued: (groupId: string) =>
+    req<{ ok: boolean; removed: number; queued_messages: QueuedGroupMessage[] }>(
+      "POST",
+      `/api/groups/${encodeURIComponent(groupId)}/queue/clear`,
+      {}
+    ),
+  groupQuotas: () => req<{ quotas: AgentQuotaInfo[]; updated_at: string }>("GET", "/api/groups/quotas"),
+  groupUpdatePolicy: (groupId: string, patch: Partial<GroupPolicy>) =>
+    req<{ ok: boolean; policy: GroupPolicy }>("PATCH", `/api/groups/${encodeURIComponent(groupId)}/wakeup-policy`, patch),
+  groupCreateSchedule: (
+    groupId: string,
+    payload: {
+      title?: string;
+      prompt: string;
+      schedule_type: "daily" | "interval" | "once";
+      daily_time?: string;
+      interval_minutes?: number;
+      next_run_at?: string;
+      target_member_id?: string;
+      enabled?: boolean;
+      advance_goals?: boolean;
+    }
+  ) => req<{ ok: boolean; schedule?: GroupSchedule; error?: string }>(
+    "POST",
+    `/api/groups/${encodeURIComponent(groupId)}/schedules`,
+    payload
+  ),
+  groupUpdateSchedule: (
+    groupId: string,
+    scheduleId: string,
+    patch: Partial<Pick<GroupSchedule, "title" | "prompt" | "schedule_type" | "daily_time" | "interval_minutes" | "next_run_at" | "target_member_id" | "enabled" | "advance_goals">>
+  ) => req<{ ok: boolean; schedule?: GroupSchedule; error?: string }>(
+    "PATCH",
+    `/api/groups/${encodeURIComponent(groupId)}/schedules/${encodeURIComponent(scheduleId)}`,
+    patch
+  ),
+  groupDeleteSchedule: (groupId: string, scheduleId: string) =>
+    req<{ ok: boolean }>(
+      "DELETE",
+      `/api/groups/${encodeURIComponent(groupId)}/schedules/${encodeURIComponent(scheduleId)}`
+    ),
+  groupRunScheduleNow: (groupId: string, scheduleId: string) =>
+    req<{ ok: boolean; run_id?: string; error?: string }>(
+      "POST",
+      `/api/groups/${encodeURIComponent(groupId)}/schedules/${encodeURIComponent(scheduleId)}/run`,
+      {}
+    ),
+  usageReport: (params?: { year?: number; source?: UsageSourceKey; refresh?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (params?.year) qs.set("year", String(params.year));
+    if (params?.source) qs.set("source", params.source);
+    if (params?.refresh) qs.set("refresh", "1");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<UsageReport>("GET", `/api/usage/report${suffix}`);
+  },
+  usageRefresh: (payload?: { year?: number; source?: UsageSourceKey; rebuild?: boolean }) =>
+    req<UsageReport>("POST", "/api/usage/refresh", payload || {}),
   groupCancel: (groupId: string) =>
     req<{ ok: boolean }>("POST", `/api/groups/${encodeURIComponent(groupId)}/cancel`, {}),
   groupSaveMemory: (groupId: string, messageId: string) =>

@@ -20,6 +20,9 @@ export interface MemoryItem {
   source_agent?: string;
   speaker?: string;
   kind?: string;
+  is_fused?: boolean;
+  fusion?: { topic?: string; source_ids?: string[] } | null;
+  recorded_at?: string;
   category?: string;
   keywords?: string[];
   entities?: string[];

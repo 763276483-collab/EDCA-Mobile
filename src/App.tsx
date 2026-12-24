@@ -344,7 +344,7 @@ export const App: React.FC = () => {
                 setOpenAddTrigger((n) => n + 1);
               }}
             >
-              <Plus size={14} /> 记记忆
+              <Plus size={14} /> 记一条
             </button>
           )}
         </div>
@@ -444,14 +444,14 @@ export const App: React.FC = () => {
           {canMemory && (
             <button
               className="edca-rail-add"
-              title="记记忆"
+              title="记一条"
               onClick={() => {
                 setNav("memories");
                 setOpenAddTrigger((n) => n + 1);
               }}
             >
               <Plus size={18} />
-              <span>记记忆</span>
+              <span>记一条</span>
             </button>
           )}
           <button

@@ -62,6 +62,7 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
   const [allMemories, setAllMemories] = useState<MemoryItem[]>([]);
   const [remoteSearchItems, setRemoteSearchItems] = useState<MemoryItem[] | null>(null);
   const [loading, setLoading] = useState(false);
+  const [searching, setSearching] = useState(false);
   const [error, setError] = useState("");
   const [space, setSpace] = useState("all");
   const [tab, setTab] = useState<"all" | "pinned" | "fused">("all");
@@ -98,6 +99,7 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
   allMemoriesRef.current = allMemories;
   const generation = useRef(0);
   const lastFetch = useRef(0);
+  const searchGeneration = useRef(0);
   const searchTimer = useRef<number | undefined>(undefined);
 
   // Instant cold-start hydration from IndexedDB
@@ -196,17 +198,17 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
     window.clearTimeout(searchTimer.current);
     if (!connected) return;
     if (query.trim()) {
-      const request = ++generation.current;
-      setLoading(true);
+      const request = ++searchGeneration.current;
+      setSearching(true);
       setError("");
       try {
         const res = await mobileApi.listMemories({ space, tab, q: query });
-        if (request !== generation.current) return;
+        if (request !== searchGeneration.current) return;
         setRemoteSearchItems(res.memories || []);
       } catch (e: any) {
-        if (request === generation.current) setError(e?.message || "搜索记忆失败");
+        if (request === searchGeneration.current) setError(e?.message || "搜索记忆失败");
       } finally {
-        if (request === generation.current) setLoading(false);
+        if (request === searchGeneration.current) setSearching(false);
       }
       return;
     }
@@ -223,18 +225,17 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
     };
   }, [connected, revision, syncIncremental]);
 
-  // Remote semantic search only when user enters a query
+  // While the query is in flight use the scoped local matches, never an old result.
   useEffect(() => {
-    if (!connected) return;
-    if (!query.trim()) {
-      setRemoteSearchItems(null);
-      return;
-    }
+    setRemoteSearchItems(null);
+    setSearching(false);
+    if (!connected || revoked || !query.trim()) return;
     searchTimer.current = window.setTimeout(() => void loadMemories(), 280);
     return () => {
+      ++searchGeneration.current;
       window.clearTimeout(searchTimer.current);
     };
-  }, [connected, query, space, tab, loadMemories]);
+  }, [connected, revoked, query, space, tab, loadMemories, revision]);
 
   useEffect(() => {
     if (active && connected && lastFetch.current && Date.now() - lastFetch.current > 30000) {
@@ -243,19 +244,20 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
   }, [active, connected, syncIncremental]);
 
   const items = useMemo(() => {
-    if (query.trim() && remoteSearchItems !== null) return remoteSearchItems;
+    if (revoked) return [];
+    const remote = connected && query.trim() && remoteSearchItems !== null;
     const qLower = query.trim().toLowerCase();
-    return allMemories.filter((m) => {
+    return (remote ? remoteSearchItems! : allMemories).filter((m) => {
       if (space !== "all" && m.space_id !== space) return false;
       if (tab === "pinned" && !m.pinned) return false;
-      if (tab === "fused" && m.kind !== "fused") return false;
-      if (qLower) {
+      if (tab === "fused" && m.kind !== "fused" && !m.is_fused && !m.fusion?.source_ids?.length) return false;
+      if (qLower && !remote) {
         const hay = `${m.summary || ""} ${m.verbatim_quote || ""} ${(m.keywords || []).join(" ")} ${(m.entities || []).join(" ")}`.toLowerCase();
         return hay.includes(qLower);
       }
       return true;
     });
-  }, [allMemories, remoteSearchItems, space, tab, query]);
+  }, [allMemories, remoteSearchItems, space, tab, query, connected, revoked]);
 
   const consumed = useRef(openAddTrigger);
   useEffect(() => {
@@ -275,6 +277,7 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
       if (res.memory) {
         const next = allMemoriesRef.current.map((x) => (x.memory_id === m.memory_id ? res.memory : x));
         setAllMemories(next);
+        setRemoteSearchItems(prev => prev?.map(x => x.memory_id === m.memory_id ? res.memory : x) ?? null);
         if (cacheKey) void saveCachedMemories(cacheKey, next);
         setSelected(res.memory);
       }
@@ -293,6 +296,7 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
       await mobileApi.deleteMemory(m.memory_id);
       const next = allMemoriesRef.current.filter((x) => x.memory_id !== m.memory_id);
       setAllMemories(next);
+      setRemoteSearchItems(prev => prev?.filter(x => x.memory_id !== m.memory_id) ?? null);
       if (cacheKey) void saveCachedMemories(cacheKey, next);
       if (selected?.memory_id === m.memory_id) setSelected(null);
     } catch (e: any) {
@@ -379,11 +383,19 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
           items={items}
           selected={selected}
           active={active}
-          loading={loading}
+          loading={loading || searching}
+          connected={connected}
+          error={error}
+          query={query}
+          space={space}
+          spaces={spaces}
+          tab={tab}
+          onQuery={setQuery}
+          onSpace={setSpace}
+          onAll={() => { setTab("all"); setQuery(""); }}
           onSelect={setSelected}
           onSwitchToList={() => switchViewMode("list")}
           onRefresh={() => void loadMemories()}
-          onOpenAdd={() => setShowAdd(true)}
           onTogglePin={(m) => void handleTogglePin(m)}
           onDelete={(m) => void handleDelete(m)}
         />
@@ -400,7 +412,7 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
                 className="m-view-seg-btn"
                 onClick={() => switchViewMode("starfield")}
               >
-                <Sparkles size={13} /> 星海
+                <Sparkles size={13} /> 星空
               </button>
               <button role="tab" aria-selected={true} className="m-view-seg-btn active">
                 <List size={13} /> 列表
@@ -469,7 +481,7 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
         </div>
 
         <div className="scroll-y m-mem-list">
-          {!loading && items.length === 0 && (
+          {!loading && !searching && items.length === 0 && (
             <div className="empty">
               <div className="empty-icon"><Search size={22} /></div>
               <div className="empty-title">暂无匹配的记忆</div>

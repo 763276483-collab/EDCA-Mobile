@@ -24,6 +24,7 @@ interface MobileMemoryStarfieldProps {
   onRefresh: () => void;
   onTogglePin: (item: MemoryItem) => void;
   onDelete: (item: MemoryItem) => void;
+  backHandlerRef?: React.MutableRefObject<(() => boolean) | null>;
 }
 
 const names = { decision_fact: "事实", experience: "经历", preference: "偏好", plan: "计划", fused: "融合" };
@@ -65,12 +66,30 @@ function Trend({ items }: { items: MemoryItem[] }) {
 
 export function MobileMemoryStarfield({
   items, selected, active, loading, connected, error, space, spaces, query, tab,
-  onQuery, onSpace, onAll, onSelect, onSwitchToList, onRefresh, onTogglePin, onDelete,
+  onQuery, onSpace, onAll, onSelect, onSwitchToList, onRefresh, onTogglePin, onDelete, backHandlerRef,
 }: MobileMemoryStarfieldProps) {
   const [filter, setFilter] = useState<KindFilter>("all");
   const [immersive, setImmersive] = useState(false);
   const [trend, setTrend] = useState(false);
   const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    if (!backHandlerRef) return;
+    backHandlerRef.current = () => {
+      if (expanded) {
+        setExpanded(false);
+        return true;
+      }
+      if (immersive) {
+        setImmersive(false);
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      backHandlerRef.current = null;
+    };
+  }, [backHandlerRef, expanded, immersive]);
   const graph = useMemo(() => makeSky(items), [items]);
   const results = useMemo(() => {
     const subset = items.filter(item => filter === "all" || getClusterKey(item) === filter);
@@ -103,10 +122,10 @@ export function MobileMemoryStarfield({
         <span aria-live="polite">{filtered ? results.length + " 条匹配" : items.length + " 条记忆"}
           <i />{graph.overview.length} 条连线{!connected && " · 离线"}</span>
       </div>
-      <button className="ms-refresh" aria-label="刷新" onClick={onRefresh} disabled={!connected || loading}>
+      <button className="ms-refresh outer-rail-moved" aria-label="刷新" onClick={onRefresh} disabled={!connected || loading}>
         <RefreshCw className={loading ? "spin" : ""} />
       </button>
-      <button className="ms-list" onClick={onSwitchToList}><List />列表</button>
+      <button className="ms-list outer-rail-moved" onClick={onSwitchToList}><List />列表</button>
     </header>
     <div className="ms-tools">
       <label className="ms-search"><Search />
@@ -147,10 +166,10 @@ export function MobileMemoryStarfield({
             <button className="ms-detail-size" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
               记忆详情<ChevronDown />
             </button>
-            <button aria-label={selected.pinned ? "取消置顶" : "置顶"} disabled={!connected}
+            <button className="outer-rail-moved" aria-label={selected.pinned ? "取消置顶" : "置顶"} disabled={!connected}
               aria-pressed={!!selected.pinned} onClick={() => onTogglePin(selected)}><Pin /></button>
-            <button aria-label="删除记忆" disabled={!connected} onClick={() => onDelete(selected)}><Trash2 /></button>
-            <button aria-label="关闭详情" onClick={() => pick(null)}><X /></button>
+            <button className="outer-rail-moved" aria-label="删除记忆" disabled={!connected} onClick={() => onDelete(selected)}><Trash2 /></button>
+            <button className="outer-rail-moved" aria-label="关闭详情" onClick={() => pick(null)}><X /></button>
           </header>
           <article className="ms-details" key={selected.memory_id}>
             <div><span style={{ color: kinds[getClusterKey(selected)].color }}>{getKindLabel(selected)}</span>

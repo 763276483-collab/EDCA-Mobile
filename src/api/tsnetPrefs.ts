@@ -115,6 +115,24 @@ export function getPeerAddress(peer: TsnetPeerInfo): string {
   return (peer.dns_name || "").replace(/\.$/, "");
 }
 
+export function isEdcaDesktopPeer(peer: TsnetPeerInfo): boolean {
+  return /^edca-desktop(?:-|$)/i.test(peer.hostname || "");
+}
+
+export function getSelectableDesktopPeers(peers: TsnetPeerInfo[], selectedPeerId = ""): TsnetPeerInfo[] {
+  const valid = (peers || []).filter((p) => Boolean(p?.id) && Boolean(getPeerAddress(p)));
+  const desktops = valid.filter(isEdcaDesktopPeer);
+  const base = desktops.length > 0
+    ? valid.filter((p) => isEdcaDesktopPeer(p) || p.id === selectedPeerId)
+    : valid;
+  return [...base].sort(
+    (a, b) =>
+      Number(isEdcaDesktopPeer(b)) - Number(isEdcaDesktopPeer(a)) ||
+      Number(Boolean(b.online)) - Number(Boolean(a.online)) ||
+      (a.hostname || "").localeCompare(b.hostname || "")
+  );
+}
+
 export function buildPeerTargetUrl(
   host: string,
   port: number,

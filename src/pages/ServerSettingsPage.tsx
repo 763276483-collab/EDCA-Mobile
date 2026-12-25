@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import {
   AlertTriangle,
@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Laptop,
   Play,
+  Plus,
   RefreshCw,
   Shield,
   Square,
@@ -16,6 +17,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { loadServerConfig, mobileApi, saveServerConfig, ServerConfig } from "../api/mobileClient";
+import { useRefreshPulse, type RailAction } from "../api/railActions";
 import {
   EdcaTsnet,
   type TsnetEngineInfo,
@@ -40,6 +42,12 @@ interface ServerSettingsPageProps {
   businessConnected?: boolean;
   businessError?: string;
   waitingForGrant?: boolean;
+  canMemory?: boolean;
+  activePeerId?: string;
+  onPeersChange?: (peers: TsnetPeerInfo[]) => void;
+  onQuickAddMemory?: () => void;
+  onRailActions?: (actions: RailAction[]) => void;
+  onRegisterBackHandler?: (handler: (() => boolean) | null) => void;
   onRefresh: () => Promise<void>;
   onConnected: (info: {
     ok: boolean;
@@ -56,9 +64,16 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
   businessConnected = false,
   businessError = "",
   waitingForGrant: waiting = false,
+  canMemory = false,
+  activePeerId = "",
+  onPeersChange,
+  onQuickAddMemory,
+  onRailActions,
+  onRegisterBackHandler,
   onConnected,
   onRefresh,
 }) => {
+  const refreshPulse = useRefreshPulse(680);
   // === Embedded Tailscale state ===
   const isNative = Capacitor.isNativePlatform();
   const [prefs, setPrefs] = useState<TsnetUserPrefs>(() => loadTsnetPrefs());
@@ -79,6 +94,18 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
   const updatePrefs = useCallback((patch: Partial<TsnetUserPrefs>) => {
     setPrefs(saveTsnetPrefs({ ...loadTsnetPrefs(), ...patch }));
   }, []);
+
+  useEffect(() => {
+    if (activePeerId && activePeerId !== prefs.selectedPeerId) {
+      setPrefs(loadTsnetPrefs());
+    }
+  }, [activePeerId, prefs.selectedPeerId]);
+
+  useEffect(() => {
+    if (onPeersChange && Array.isArray(tsStatus?.peers)) {
+      onPeersChange(tsStatus.peers);
+    }
+  }, [onPeersChange, tsStatus?.peers]);
 
   const refreshTsStatus = useCallback(async (silent = false) => {
     if (!isNative) return;
@@ -316,6 +343,92 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
   );
 
   const manualConnected = prefs.mode === "manual" && businessConnected && !waiting;
+  const railHandlersRef = useRef({
+    refresh: () => {
+      refreshPulse.trigger();
+      void refreshTsStatus(false);
+      void onRefresh();
+    },
+    start: () => void handleTsStart(),
+    stop: () => void handleTsStop(),
+    addMemory: () => onQuickAddMemory?.(),
+  });
+  railHandlersRef.current = {
+    refresh: () => {
+      refreshPulse.trigger();
+      void refreshTsStatus(false);
+      void onRefresh();
+    },
+    start: () => void handleTsStart(),
+    stop: () => void handleTsStop(),
+    addMemory: () => onQuickAddMemory?.(),
+  };
+
+  const showAdvancedRef = useRef(showAdvanced);
+  showAdvancedRef.current = showAdvanced;
+  useEffect(() => {
+    if (!onRegisterBackHandler) return;
+    onRegisterBackHandler(() => {
+      if (showAdvancedRef.current) {
+        setShowAdvanced(false);
+        return true;
+      }
+      return false;
+    });
+    return () => onRegisterBackHandler(null);
+  }, [onRegisterBackHandler]);
+
+  const tsEngineAvail = isNative && Boolean(engineInfo?.available);
+  const tsStateVal = tsStatus?.state || "stopped";
+  const isRefreshSpinning = checking || tsBusy || refreshPulse.pulsing;
+
+  useEffect(() => {
+    if (!onRailActions) return;
+    const acts: RailAction[] = [];
+    if (prefs.mode === "tsnet" && tsEngineAvail) {
+      if (!isNetOnline && tsStateVal !== "starting" && !isNeedsLogin) {
+        acts.push({
+          id: "conn-start",
+          label: "连接",
+          title: "启动内嵌私网连接",
+          icon: <Play size={15} />,
+          tone: "primary",
+          disabled: tsBusy,
+          onClick: () => railHandlersRef.current.start(),
+        });
+      } else {
+        acts.push({
+          id: "conn-stop",
+          label: "断开",
+          title: "断开内嵌私网连接",
+          icon: <Square size={14} />,
+          tone: "warn",
+          disabled: tsBusy,
+          onClick: () => railHandlersRef.current.stop(),
+        });
+      }
+    }
+    acts.push({
+      id: "conn-refresh",
+      label: "刷新",
+      title: "刷新连接与授权状态",
+      icon: <RefreshCw size={15} />,
+      spinning: isRefreshSpinning,
+      disabled: tsBusy,
+      onClick: () => railHandlersRef.current.refresh(),
+    });
+    if (canMemory && onQuickAddMemory) {
+      acts.push({
+        id: "conn-add-mem",
+        label: "记一条",
+        title: "快速记录新记忆",
+        icon: <Plus size={16} />,
+        tone: "accent",
+        onClick: () => railHandlersRef.current.addMemory(),
+      });
+    }
+    onRailActions(acts);
+  }, [onRailActions, prefs.mode, tsEngineAvail, isNetOnline, tsStateVal, isNeedsLogin, tsBusy, isRefreshSpinning, canMemory, onQuickAddMemory]);
   const heroState: "ok" | "warn" | "idle" = ready || manualConnected ? "ok" : waiting || isNeedsLogin || phase === "choose" ? "warn" : "idle";
   const heroTitle = prefs.mode === "manual" ? (manualConnected ? "电脑在线" : waiting ? "等待电脑授权" : "未连接电脑") : title;
   const heroSub = prefs.mode === "manual"
@@ -433,9 +546,9 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
                 <button
                   className="btn btn-ghost btn-lg"
                   disabled={!isNative || !engineInfo?.available || tsBusy}
-                  onClick={() => { void refreshTsStatus(false); void onRefresh(); }}
+                  onClick={() => railHandlersRef.current.refresh()}
                 >
-                  <RefreshCw size={15} />
+                  <RefreshCw size={15} className={isRefreshSpinning ? "spin" : ""} />
                   刷新状态
                 </button>
               </div>

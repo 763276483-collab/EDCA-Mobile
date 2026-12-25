@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { MemoryItem, mobileApi } from "../api/mobileClient";
 import { loadCachedMemories, saveCachedMemories } from "../api/localCache";
+import { useRefreshPulse, type RailAction } from "../api/railActions";
 import { MobileMemoryStarfield } from "../components/MobileMemoryStarfield";
 
 interface MemoriesPageProps {
@@ -27,6 +28,8 @@ interface MemoriesPageProps {
   isTsnetMode?: boolean;
   onOpenConnect: () => void;
   openAddTrigger: number;
+  onRailActions?: (actions: RailAction[]) => void;
+  onRegisterBackHandler?: (handler: (() => boolean) | null) => void;
 }
 
 const KIND_LABELS: Record<string, string> = {
@@ -58,7 +61,11 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
   isTsnetMode = false,
   onOpenConnect,
   openAddTrigger,
+  onRailActions,
+  onRegisterBackHandler,
 }) => {
+  const refreshPulse = useRefreshPulse(680);
+  const starfieldBackRef = useRef<(() => boolean) | null>(null);
   const [allMemories, setAllMemories] = useState<MemoryItem[]>([]);
   const [remoteSearchItems, setRemoteSearchItems] = useState<MemoryItem[] | null>(null);
   const [loading, setLoading] = useState(false);
@@ -344,6 +351,139 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
     }
   };
 
+  const railHandlersRef = useRef({
+    openAdd: () => setShowAdd(true),
+    toggleView: () => switchViewMode(viewMode === "starfield" ? "list" : "starfield"),
+    refresh: () => {
+      refreshPulse.trigger();
+      void loadMemories();
+    },
+    closeSelected: () => setSelected(null),
+    togglePin: () => {
+      if (selected) void handleTogglePin(selected);
+    },
+    deleteSelected: () => {
+      if (selected) void handleDelete(selected);
+    },
+  });
+  railHandlersRef.current = {
+    openAdd: () => setShowAdd(true),
+    toggleView: () => switchViewMode(viewMode === "starfield" ? "list" : "starfield"),
+    refresh: () => {
+      refreshPulse.trigger();
+      void loadMemories();
+    },
+    closeSelected: () => setSelected(null),
+    togglePin: () => {
+      if (selected) void handleTogglePin(selected);
+    },
+    deleteSelected: () => {
+      if (selected) void handleDelete(selected);
+    },
+  };
+
+  const backStateRef = useRef({ showAdd, selected });
+  backStateRef.current = { showAdd, selected };
+
+  useEffect(() => {
+    if (!onRegisterBackHandler) return;
+    onRegisterBackHandler(() => {
+      const s = backStateRef.current;
+      if (s.showAdd) {
+        setShowAdd(false);
+        return true;
+      }
+      if (starfieldBackRef.current?.()) {
+        return true;
+      }
+      if (s.selected) {
+        setSelected(null);
+        return true;
+      }
+      return false;
+    });
+    return () => onRegisterBackHandler(null);
+  }, [onRegisterBackHandler]);
+
+  const selectedId = selected?.memory_id || "";
+  const selectedPinned = Boolean(selected?.pinned);
+  const busyLoading = loading || searching;
+  const isRefreshSpinning = busyLoading || refreshPulse.pulsing;
+
+  useEffect(() => {
+    if (!onRailActions) return;
+    if (selectedId) {
+      onRailActions([
+        {
+          id: "mem-back",
+          label: "返回",
+          title: "返回记忆列表",
+          icon: <ArrowLeft size={16} />,
+          onClick: () => railHandlersRef.current.closeSelected(),
+          outerOnly: viewMode === "list",
+        },
+        {
+          id: "mem-pin",
+          label: selectedPinned ? "已顶" : "置顶",
+          title: selectedPinned ? "取消置顶" : "置顶此记忆",
+          icon: <Pin size={15} />,
+          active: selectedPinned,
+          tone: selectedPinned ? "accent" : "default",
+          disabled: !connected,
+          onClick: () => railHandlersRef.current.togglePin(),
+        },
+        {
+          id: "mem-del",
+          label: "删除",
+          title: "删除此记忆",
+          icon: <Trash2 size={15} />,
+          tone: "danger",
+          disabled: !connected,
+          onClick: () => railHandlersRef.current.deleteSelected(),
+        },
+        {
+          id: "mem-add-detail",
+          label: "记一条",
+          title: "记录新记忆",
+          icon: <Plus size={16} />,
+          tone: "primary",
+          disabled: !connected,
+          onClick: () => railHandlersRef.current.openAdd(),
+        },
+      ]);
+      return;
+    }
+
+    onRailActions([
+      {
+        id: "mem-add",
+        label: "记一条",
+        title: "记录新记忆到电脑端 EDCA",
+        icon: <Plus size={17} />,
+        tone: "primary",
+        disabled: !connected,
+        onClick: () => railHandlersRef.current.openAdd(),
+      },
+      {
+        id: "mem-view",
+        label: viewMode === "starfield" ? "列表" : "星空",
+        title: viewMode === "starfield" ? "切换到列表视图" : "切换到记忆星空",
+        icon: viewMode === "starfield" ? <List size={15} /> : <Sparkles size={15} />,
+        tone: "accent",
+        onClick: () => railHandlersRef.current.toggleView(),
+      },
+      {
+        id: "mem-refresh",
+        label: "刷新",
+        title: "同步电脑端记忆库",
+        icon: <RefreshCw size={15} />,
+        spinning: isRefreshSpinning,
+        disabled: !connected || loading,
+        onClick: () => railHandlersRef.current.refresh(),
+      },
+    ]);
+  }, [onRailActions, connected, viewMode, selectedId, selectedPinned, loading, isRefreshSpinning]);
+
   const hasOfflineCache = !revoked && allMemories.length > 0;
   if (!connected && !hasOfflineCache) {
     return (
@@ -395,16 +535,17 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
           onAll={() => { setTab("all"); setQuery(""); }}
           onSelect={setSelected}
           onSwitchToList={() => switchViewMode("list")}
-          onRefresh={() => void loadMemories()}
+          onRefresh={() => railHandlersRef.current.refresh()}
           onTogglePin={(m) => void handleTogglePin(m)}
           onDelete={(m) => void handleDelete(m)}
+          backHandlerRef={starfieldBackRef}
         />
       ) : (
       <>
       {/* Left pane: Search & Memory list */}
       <div className="pane-left">
         <div className="m-mem-head">
-          <div className="m-mem-head-top">
+          <div className="m-mem-head-top outer-rail-moved">
             <div className="m-view-seg" role="tablist" aria-label="记忆视图切换" style={{ flexShrink: 0 }}>
               <button
                 role="tab"
@@ -438,8 +579,8 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
                 }}
               />
             </div>
-            <button className="btn btn-ghost btn-icon" onClick={() => void loadMemories()} title="刷新" aria-label="刷新">
-              <RefreshCw size={15} className={loading ? "spin" : ""} />
+            <button className="btn btn-ghost btn-icon outer-rail-moved" onClick={() => railHandlersRef.current.refresh()} title="刷新" aria-label="刷新">
+              <RefreshCw size={15} className={isRefreshSpinning ? "spin" : ""} />
             </button>
           </div>
 
@@ -534,17 +675,17 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
           <>
             <div className="m-mem-detail-head">
               <button
-                className="btn btn-ghost btn-sm mobile-only-back"
+                className="btn btn-ghost btn-sm mobile-only-back outer-rail-moved"
                 onClick={() => setSelected(null)}
               >
                 <ArrowLeft size={16} /> 返回
               </button>
               <span className="m-mem-detail-title">记忆详情</span>
-              <button className={`btn btn-sm ${selected.pinned ? "btn-primary" : "btn-ghost"}`} onClick={() => void handleTogglePin(selected)}>
+              <button className={`btn btn-sm outer-rail-moved ${selected.pinned ? "btn-primary" : "btn-ghost"}`} onClick={() => void handleTogglePin(selected)}>
                 <Pin size={14} />
                 {selected.pinned ? "已置顶" : "置顶"}
               </button>
-              <button className="btn btn-danger btn-sm btn-icon" aria-label="删除记忆" onClick={() => void handleDelete(selected)}>
+              <button className="btn btn-danger btn-sm btn-icon outer-rail-moved" aria-label="删除记忆" onClick={() => void handleDelete(selected)}>
                 <Trash2 size={14} />
               </button>
             </div>

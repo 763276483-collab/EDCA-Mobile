@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BarChart3, Loader2, RefreshCw, RotateCcw } from "lucide-react";
 import "../styles/pages-usage.css";
 import { mobileApi, UsageDailyPoint, UsageReport, UsageSourceKey } from "../api/mobileClient";
+import { useRefreshPulse, type RailAction } from "../api/railActions";
 
 type ActivityMode = "daily" | "weekly" | "cumulative";
 
@@ -10,6 +11,8 @@ interface UsageMobilePageProps {
   connected: boolean;
   connectError?: string;
   onOpenConnect: () => void;
+  onRailActions?: (actions: RailAction[]) => void;
+  onRegisterBackHandler?: (handler: (() => boolean) | null) => void;
 }
 
 const SOURCE_TABS: Array<{ key: UsageSourceKey; label: string }> = [
@@ -101,7 +104,10 @@ export const UsageMobilePage: React.FC<UsageMobilePageProps> = ({
   connected,
   connectError,
   onOpenConnect,
+  onRailActions,
+  onRegisterBackHandler,
 }) => {
+  const refreshPulse = useRefreshPulse(680);
   const [report, setReport] = useState<UsageReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -192,6 +198,67 @@ export const UsageMobilePage: React.FC<UsageMobilePageProps> = ({
     [report?.sources]
   );
 
+  const railHandlersRef = useRef({
+    refresh: () => {
+      refreshPulse.trigger();
+      void loadReport({ refresh: true });
+    },
+    rebuild: () => {
+      refreshPulse.trigger();
+      void loadReport({ rebuild: true });
+    },
+  });
+  railHandlersRef.current = {
+    refresh: () => {
+      refreshPulse.trigger();
+      void loadReport({ refresh: true });
+    },
+    rebuild: () => {
+      refreshPulse.trigger();
+      void loadReport({ rebuild: true });
+    },
+  };
+
+  const selectedTipRef = useRef(selectedTip);
+  selectedTipRef.current = selectedTip;
+  useEffect(() => {
+    if (!onRegisterBackHandler) return;
+    onRegisterBackHandler(() => {
+      if (selectedTipRef.current) {
+        setSelectedTip(null);
+        return true;
+      }
+      return false;
+    });
+    return () => onRegisterBackHandler(null);
+  }, [onRegisterBackHandler]);
+
+  const isRefreshSpinning = refreshing || refreshPulse.pulsing;
+
+  useEffect(() => {
+    if (!onRailActions) return;
+    onRailActions([
+      {
+        id: "usage-refresh",
+        label: "刷新",
+        title: "刷新用量统计",
+        icon: <RefreshCw size={15} />,
+        tone: "accent",
+        spinning: isRefreshSpinning,
+        disabled: !connected || refreshing,
+        onClick: () => railHandlersRef.current.refresh(),
+      },
+      {
+        id: "usage-rebuild",
+        label: "重建",
+        title: "重建三端用量索引",
+        icon: <RotateCcw size={15} />,
+        disabled: !connected || refreshing,
+        onClick: () => railHandlersRef.current.rebuild(),
+      },
+    ]);
+  }, [onRailActions, connected, refreshing, isRefreshSpinning]);
+
   if (!connected && !report) {
     return (
       <div className="empty" style={{ flex: 1 }}>
@@ -240,7 +307,7 @@ export const UsageMobilePage: React.FC<UsageMobilePageProps> = ({
           <BarChart3 size={19} />
           用量统计
         </h2>
-        <div className="m-usage-actions">
+        <div className="m-usage-actions outer-rail-moved">
           <button className="btn btn-ghost btn-sm" disabled={refreshing} onClick={() => void loadReport({ refresh: true })}>
             <RefreshCw size={13} className={refreshing ? "spin" : ""} /> 刷新
           </button>

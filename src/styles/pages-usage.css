@@ -2,7 +2,7 @@
  * 用量统计页（手机端）— 建立在 mobile.css 设计系统之上
  * ========================================================================== */
 .m-usage-page {
-  padding: 14px 14px 28px;
+  padding: calc(14px + var(--safe-top)) 14px calc(24px + var(--safe-bottom));
   display: flex;
   flex-direction: column;
   gap: 12px;

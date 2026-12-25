@@ -1,12 +1,14 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { BarChart3, Cloud, Moon, Plus, Sparkles, Sun, Users } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BarChart3, Cloud, Moon, Sparkles, Sun, Users } from "lucide-react";
+import { App as CapApp } from "@capacitor/app";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import { Capacitor } from "@capacitor/core";
 import { loadServerConfig, mobileApi } from "./api/mobileClient";
 import { clearScopeCache, loadCachedSpaces, saveCachedSpaces } from "./api/localCache";
 import { type LinkPhase, phaseHint } from "./api/linkPhase";
-import { EdcaTsnet } from "./api/tsnetPlugin";
-import { loadTsnetPrefs } from "./api/tsnetPrefs";
+import type { RailAction } from "./api/railActions";
+import { EdcaTsnet, type TsnetPeerInfo } from "./api/tsnetPlugin";
+import { getPeerAddress, getSelectableDesktopPeers, loadTsnetPrefs, saveTsnetPrefs } from "./api/tsnetPrefs";
 import { MemoriesPage } from "./pages/MemoriesPage";
 import { GroupChatMobilePage } from "./pages/GroupChatMobilePage";
 import { UsageMobilePage } from "./pages/UsageMobilePage";
@@ -44,6 +46,8 @@ export const App: React.FC = () => {
   const [scopes, setScopes] = useState<string[]>([]);
   const [transportMode, setTransportMode] = useState<"tsnet" | "manual">(() => loadTsnetPrefs().mode);
   const [activePeerId, setActivePeerId] = useState<string>(() => loadTsnetPrefs().selectedPeerId);
+  const [peers, setPeers] = useState<TsnetPeerInfo[]>([]);
+  const [pendingOpenGroup, setPendingOpenGroup] = useState<{ peerId: string; groupId: string } | null>(null);
   const [cacheKey, setCacheKey] = useState<string>(computeCacheKey);
   const [connectionVersion, setConnectionVersion] = useState(0);
   const [waitingForGrant, setWaitingForGrant] = useState(false);
@@ -54,8 +58,70 @@ export const App: React.FC = () => {
   ]);
   const [memoryRevision, setMemoryRevision] = useState(0);
   const [openAddTrigger, setOpenAddTrigger] = useState(0);
+  const [backToast, setBackToast] = useState("");
+  const [railActionsMap, setRailActionsMap] = useState<Record<NavKey, RailAction[]>>({
+    memories: [],
+    groups: [],
+    usage: [],
+    connect: [],
+  });
+  const navRef = useRef<NavKey>(nav);
+  navRef.current = nav;
+  const navHistoryRef = useRef<NavKey[]>([]);
+  const pageBackHandlersRef = useRef<Partial<Record<NavKey, () => boolean>>>({});
+  const lastExitAttemptRef = useRef(0);
+  const backToastTimerRef = useRef<number | undefined>(undefined);
+
+  const switchNav = useCallback((next: NavKey) => {
+    setNav((prev) => {
+      if (prev !== next) {
+        const hist = navHistoryRef.current.filter((k) => k !== next);
+        hist.push(prev);
+        navHistoryRef.current = hist.slice(-6);
+      }
+      return next;
+    });
+  }, []);
+
+  const registerMemoriesBack = useCallback((fn: (() => boolean) | null) => {
+    if (fn) pageBackHandlersRef.current.memories = fn;
+    else delete pageBackHandlersRef.current.memories;
+  }, []);
+  const registerGroupsBack = useCallback((fn: (() => boolean) | null) => {
+    if (fn) pageBackHandlersRef.current.groups = fn;
+    else delete pageBackHandlersRef.current.groups;
+  }, []);
+  const registerUsageBack = useCallback((fn: (() => boolean) | null) => {
+    if (fn) pageBackHandlersRef.current.usage = fn;
+    else delete pageBackHandlersRef.current.usage;
+  }, []);
+  const registerConnectBack = useCallback((fn: (() => boolean) | null) => {
+    if (fn) pageBackHandlersRef.current.connect = fn;
+    else delete pageBackHandlersRef.current.connect;
+  }, []);
+
+  const setMemoriesRailActions = useCallback(
+    (actions: RailAction[]) => setRailActionsMap((prev) => ({ ...prev, memories: actions })),
+    []
+  );
+  const setGroupsRailActions = useCallback(
+    (actions: RailAction[]) => setRailActionsMap((prev) => ({ ...prev, groups: actions })),
+    []
+  );
+  const setUsageRailActions = useCallback(
+    (actions: RailAction[]) => setRailActionsMap((prev) => ({ ...prev, usage: actions })),
+    []
+  );
+  const setConnectRailActions = useCallback(
+    (actions: RailAction[]) => setRailActionsMap((prev) => ({ ...prev, connect: actions })),
+    []
+  );
+  const handleQuickAddMemory = useCallback(() => {
+    switchNav("memories");
+    setOpenAddTrigger((n) => n + 1);
+  }, [switchNav]);
   const connectedRef = useRef(false);
-  connectedRef.current = connected && scopes.includes("memory");
+  connectedRef.current = connected && (scopes.includes("memory") || scopes.includes("chat"));
   const phaseRef = useRef<LinkPhase>("checking");
   const [phase, setPhase] = useState<LinkPhase>("checking");
   const [checking, setChecking] = useState(false);
@@ -146,7 +212,7 @@ export const App: React.FC = () => {
             void clearScopeCache(nextCacheKey, "chat");
           }
         }
-        if (nextScopes.includes("memory") && (!connectedRef.current || peerChanged || forceReset)) {
+        if ((nextScopes.includes("memory") || nextScopes.includes("chat")) && (!connectedRef.current || peerChanged || forceReset)) {
           try {
             const sp = await mobileApi.spaces();
             if (seq === probeSeqRef.current && sp.spaces && sp.spaces.length > 0) {
@@ -276,6 +342,47 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  // Android edge-swipe / hardware back gesture integration
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let listenerHandle: { remove: () => Promise<void> } | null = null;
+    let cancelled = false;
+
+    void CapApp.addListener("backButton", () => {
+      // 1. Let active page close top-most modal / drawer / detail / subpage
+      const handled = pageBackHandlersRef.current[navRef.current]?.();
+      if (handled) return;
+
+      // 2. Pop previous tab history if user switched tabs
+      if (navHistoryRef.current.length > 0) {
+        const prevTab = navHistoryRef.current.pop()!;
+        setNav(prevTab);
+        return;
+      }
+
+      // 3. Double-swipe within 2s minimizes app (keeps background tsnet & task notifications alive)
+      const now = Date.now();
+      if (now - lastExitAttemptRef.current < 2000) {
+        setBackToast("");
+        void CapApp.minimizeApp();
+        return;
+      }
+      lastExitAttemptRef.current = now;
+      setBackToast("再滑一次返回桌面（保持后台互联）");
+      window.clearTimeout(backToastTimerRef.current);
+      backToastTimerRef.current = window.setTimeout(() => setBackToast(""), 2000);
+    }).then((handle) => {
+      if (cancelled) void handle.remove();
+      else listenerHandle = handle;
+    });
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(backToastTimerRef.current);
+      if (listenerHandle) void listenerHandle.remove();
+    };
+  }, []);
+
   useEffect(() => {
     if (!cacheKey) return;
     let cancelled = false;
@@ -289,6 +396,45 @@ export const App: React.FC = () => {
     };
   }, [cacheKey]);
 
+  const desktopPeers = useMemo(
+    () => getSelectableDesktopPeers(peers, activePeerId),
+    [peers, activePeerId]
+  );
+
+  const handleSelectPeer = useCallback(
+    (peer: TsnetPeerInfo, openGroupId?: string) => {
+      const addr = getPeerAddress(peer);
+      if (!peer.id || !addr) return;
+      const cur = loadTsnetPrefs();
+      if (peer.id === cur.selectedPeerId) {
+        if (openGroupId) setPendingOpenGroup({ peerId: peer.id, groupId: openGroupId });
+        return;
+      }
+      saveTsnetPrefs({
+        ...cur,
+        selectedPeerId: peer.id,
+        selectedPeerKey: addr,
+        selectedPeerName: peer.hostname || addr,
+      });
+      if (openGroupId) {
+        setPendingOpenGroup({ peerId: peer.id, groupId: openGroupId });
+      } else {
+        setPendingOpenGroup(null);
+      }
+      setWaitingForGrant(false);
+      setScopes([]);
+      setConnected(false);
+      setAuthResolved(false);
+      setConnectError("正在切换电脑连接…");
+      setActivePeerId(peer.id);
+      setCacheKey(`tsnet:${peer.id}`);
+      setConnectionVersion((v) => v + 1);
+      setSpaces([{ space_id: "personal", name: "个人生活" }]);
+      void probeConnection(true);
+    },
+    [probeConnection]
+  );
+
   const canMemory = connected && scopes.includes("memory");
   const canChat = connected && scopes.includes("chat");
   const isTsnetMode = transportMode === "tsnet";
@@ -297,62 +443,36 @@ export const App: React.FC = () => {
 
   const statusText = connected
     ? isTsnetMode
-      ? `已授权`
+      ? "已授权"
       : "电脑在线"
     : !isTsnetMode ? "未连接" : waitingForGrant ? "待授权"
     : phase === "starting" || phase === "checking" ? "连接中"
-    : phase === "discovering" ? "查找电脑" : phase === "choose" ? "待选电脑"
+    : phase === "discovering" ? "查找中" : phase === "choose" ? "待选机"
     : phase === "ready" && checking ? "检查中" : "未连接";
 
-  const navItems: Array<{ key: NavKey; label: string; icon: React.ReactNode }> = [
-    { key: "memories", label: "记忆库", icon: <Sparkles size={18} /> },
-    { key: "groups", label: "群聊协作", icon: <Users size={18} /> },
-    { key: "usage", label: "用量统计", icon: <BarChart3 size={18} /> },
-    { key: "connect", label: "设备互联", icon: <Cloud size={18} /> },
-  ];
+  const statusShort = connected
+    ? "在线"
+    : !isTsnetMode ? "离线" : waitingForGrant ? "待授"
+    : phase === "starting" || phase === "checking" || phase === "discovering" ? "连接"
+    : phase === "choose" ? "选机" : "离线";
+
+  const navItems: Array<{ key: NavKey; label: string; shortLabel: string; icon: React.ReactNode }> = useMemo(
+    () => [
+      { key: "memories", label: "记忆库", shortLabel: "记忆", icon: <Sparkles size={18} /> },
+      { key: "groups", label: "群聊协作", shortLabel: "群聊", icon: <Users size={18} /> },
+      { key: "usage", label: "用量统计", shortLabel: "用量", icon: <BarChart3 size={18} /> },
+      { key: "connect", label: "设备互联", shortLabel: "互联", icon: <Cloud size={18} /> },
+    ],
+    []
+  );
+
+  const activeRailActions = railActionsMap[nav] || [];
 
   return (
     <div className="edca-shell">
-      {/* Compact Top Bar (Phone / Folded outer screen < 680px) */}
-      <header className="edca-topbar">
-        <div className="edca-brand">
-          <img className="edca-brand-dot" style={{ background: "none" }} src="/edca.png" alt="EDCA" />
-          <span>EDCA</span>
-        </div>
-
-        <div className="edca-top-actions">
-          <button
-            className="edca-icon-btn"
-            aria-label={theme === "dark" ? "切换浅色模式" : "切换深色模式"}
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-          >
-            {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
-          </button>
-          <button
-            className={`edca-status-pill ${connected ? "online" : "offline"}`}
-            onClick={() => setNav("connect")}
-          >
-            <span className="edca-dot" />
-            <span>{statusText}</span>
-          </button>
-          {canMemory && (
-            <button
-              className="btn-primary"
-              style={{ padding: "5px 10px", minHeight: 30, fontSize: 12 }}
-              onClick={() => {
-                setNav("memories");
-                setOpenAddTrigger((n) => n + 1);
-              }}
-            >
-              <Plus size={14} /> 记一条
-            </button>
-          )}
-        </div>
-      </header>
-
-      {/* Main Content */}
+      {/* Main Content — full height edge-to-edge on Xiaomi 18 Fold outer & inner screens */}
       <main className="edca-main">
-        {/* Retain both views in memory across offline->online transitions so cached UI renders instantly. */}
+        {/* Retain views in memory across offline->online transitions so cached UI renders instantly. */}
         <div style={{ display: nav === "memories" ? "contents" : "none" }}>
           <MemoriesPage
             active={nav === "memories"}
@@ -364,8 +484,10 @@ export const App: React.FC = () => {
             connected={canMemory}
             connectError={waitingForGrant ? "" : connectError}
             isTsnetMode={isTsnetMode}
-            onOpenConnect={() => setNav("connect")}
+            onOpenConnect={() => switchNav("connect")}
             openAddTrigger={openAddTrigger}
+            onRailActions={setMemoriesRailActions}
+            onRegisterBackHandler={registerMemoriesBack}
           />
         </div>
         <div style={{ display: nav === "groups" ? "contents" : "none" }}>
@@ -380,7 +502,14 @@ export const App: React.FC = () => {
             canMemory={canMemory}
             isTsnetMode={isTsnetMode}
             connectError={waitingForGrant ? "" : connectError}
-            onOpenConnect={() => setNav("connect")}
+            onOpenConnect={() => switchNav("connect")}
+            peers={desktopPeers}
+            activePeerId={activePeerId}
+            onSelectPeer={handleSelectPeer}
+            initialGroupId={pendingOpenGroup?.peerId === activePeerId ? pendingOpenGroup.groupId : ""}
+            onConsumedInitialGroup={() => setPendingOpenGroup(null)}
+            onRailActions={setGroupsRailActions}
+            onRegisterBackHandler={registerGroupsBack}
           />
         </div>
         <div style={{ display: nav === "usage" ? "contents" : "none" }}>
@@ -388,11 +517,13 @@ export const App: React.FC = () => {
             active={nav === "usage"}
             connected={canChat}
             connectError={waitingForGrant ? "" : connectError}
-            onOpenConnect={() => setNav("connect")}
+            onOpenConnect={() => switchNav("connect")}
+            onRailActions={setUsageRailActions}
+            onRegisterBackHandler={registerUsageBack}
           />
         </div>
         {/* Preserve the status monitor across tab switches. */}
-        <div style={{display:nav === "connect" ? "contents" : "none"}}>
+        <div style={{ display: nav === "connect" ? "contents" : "none" }}>
           <ServerSettingsPage
             onPhase={onPhase}
             checking={checking}
@@ -401,6 +532,12 @@ export const App: React.FC = () => {
             businessConnected={connected}
             businessError={phase === "ready" && checking && !waitingForGrant ? "" : connectError}
             waitingForGrant={waitingForGrant}
+            canMemory={canMemory}
+            activePeerId={activePeerId}
+            onPeersChange={setPeers}
+            onQuickAddMemory={handleQuickAddMemory}
+            onRailActions={setConnectRailActions}
+            onRegisterBackHandler={registerConnectBack}
             onConnected={({ ok, scopes: nextScopes, resetData }) => {
               if (resetData) {
                 setWaitingForGrant(false);
@@ -418,73 +555,96 @@ export const App: React.FC = () => {
             }}
           />
         </div>
+        {backToast && (
+          <div className="edca-back-toast" role="status" aria-live="polite">
+            {backToast}
+          </div>
+        )}
       </main>
 
-      {/* Right-Edge Vertical Navigation Rail (Foldable unfolded / Tablet >= 680px) */}
-      <aside className="edca-right-rail" aria-label="主导航">
-        <div className="edca-rail-brand" title="EDCA">
-          <img className="edca-brand-dot" style={{ background: "none" }} src="/edca.png" alt="EDCA" />
-          <span>EDCA</span>
+      {/* Unified Right-Edge Vertical Control Column (iPhone Duo / Xiaomi 18 Fold Outer & Inner Screen) */}
+      <aside className="edca-right-rail" aria-label="右侧控制栏">
+        {/* Zone 1: System status + Theme (top-right cluster) */}
+        <div className="edca-rail-sys">
+          <button
+            type="button"
+            className={`edca-rail-status-card ${connected ? "online" : "offline"}`}
+            onClick={() => switchNav("connect")}
+            title={`EDCA · ${statusText}`}
+            aria-label={`连接状态：${statusText}`}
+          >
+            <span className="edca-rail-logo-wrap">
+              <img className="edca-rail-logo" src="/edca.png" alt="EDCA" />
+              <span className="edca-rail-status-dot" />
+            </span>
+            <span className="edca-rail-status-short">{statusShort}</span>
+            <span className="edca-rail-status-full">{statusText}</span>
+          </button>
+
+          <button
+            type="button"
+            className="edca-rail-mini-btn"
+            title={theme === "dark" ? "切换浅色模式" : "切换深色模式"}
+            aria-label={theme === "dark" ? "切换浅色模式" : "切换深色模式"}
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          >
+            {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+          </button>
         </div>
 
-        <nav className="edca-rail-nav">
+        {/* Zone 2: Dynamic Context Controls for the active screen (middle thumb arc) */}
+        {activeRailActions.length > 0 && (
+          <div className="edca-rail-context" role="toolbar" aria-label="当前页面控制">
+            {activeRailActions.map((act) => (
+              <button
+                key={act.id}
+                type="button"
+                className={[
+                  "edca-rail-act",
+                  act.tone ? `tone-${act.tone}` : "",
+                  act.active ? "active" : "",
+                  act.spinning ? "is-spinning" : "",
+                  act.outerOnly ? "rail-outer-only" : "",
+                  act.hideWide ? "rail-hide-wide" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                disabled={act.disabled}
+                title={act.title || act.label}
+                aria-label={act.title || act.label}
+                aria-pressed={act.active !== undefined ? act.active : undefined}
+                onClick={act.onClick}
+              >
+                <span className="edca-rail-act-icon">
+                  {act.icon}
+                  {act.badge !== undefined && act.badge !== "" && (
+                    <span className="edca-rail-badge">{act.badge}</span>
+                  )}
+                </span>
+                <span className="edca-rail-act-label">{act.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Zone 3: Global Navigation Dock (lower-right thumb sweet spot) */}
+        <nav className="edca-rail-nav" aria-label="主导航">
           {navItems.map((item) => (
             <button
               key={item.key}
+              type="button"
               className={`edca-rail-btn ${nav === item.key ? "active" : ""}`}
-              onClick={() => setNav(item.key)}
+              onClick={() => switchNav(item.key)}
+              aria-current={nav === item.key ? "page" : undefined}
+              title={item.label}
             >
               {item.icon}
-              <span>{item.label}</span>
+              <span className="rail-label-short">{item.shortLabel}</span>
+              <span className="rail-label-full">{item.label}</span>
             </button>
           ))}
         </nav>
-
-        <div className="edca-rail-footer">
-          {canMemory && (
-            <button
-              className="edca-rail-add"
-              title="记一条"
-              onClick={() => {
-                setNav("memories");
-                setOpenAddTrigger((n) => n + 1);
-              }}
-            >
-              <Plus size={18} />
-              <span>记一条</span>
-            </button>
-          )}
-          <button
-            className="edca-rail-icon-btn"
-            title={theme === "dark" ? "切换浅色" : "切换深色"}
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-          >
-            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-          </button>
-          <button
-            className={`edca-rail-status ${connected ? "online" : "offline"}`}
-            onClick={() => setNav("connect")}
-            title={statusText}
-          >
-            <span className="edca-dot" />
-            <span>{statusText}</span>
-          </button>
-        </div>
       </aside>
-
-      {/* Bottom Tab Bar (Phone / Folded outer screen < 680px) */}
-      <nav className="edca-bottom-nav">
-        {navItems.map((item) => (
-          <button
-            key={item.key}
-            className={`edca-bottom-btn ${nav === item.key ? "active" : ""}`}
-            onClick={() => setNav(item.key)}
-          >
-            {item.icon}
-            <span>{item.label}</span>
-          </button>
-        ))}
-      </nav>
     </div>
   );
 };

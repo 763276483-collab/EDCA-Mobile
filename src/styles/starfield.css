@@ -15,7 +15,7 @@
   flex: 1;
   min-width: 0;
   position: relative;
-  padding: 0 var(--gap) 12px;
+  padding: var(--safe-top) var(--gap) calc(12px + var(--safe-bottom));
   background: radial-gradient(ellipse at 50% 43%, #142c496e, transparent 60%),
     radial-gradient(ellipse at 16% 66%, #25184b57, transparent 54%),
     linear-gradient(165deg, #0b1423, #050912 45%, #090f1b);
@@ -110,9 +110,9 @@
   border-radius: 14px;
   box-shadow: inset 0 1px 0 #e0fbff07;
 }
-.ms-stage .sky-controls button { min-width: 0; width: 42px; height: 39px; border-radius: 9px; }
+.ms-stage .sky-controls button { min-width: 0; flex: 1 1 0; max-width: 42px; height: 39px; border-radius: 9px; }
 .ms-stage .sky-controls button[aria-pressed=true] { color: var(--mint); }
-.ms-stage .sky-controls .sky-percent { font: 12px var(--font-mono); width: 51px; }
+.ms-stage .sky-controls .sky-percent { font: 12px var(--font-mono); flex: 0 0 46px; max-width: 51px; }
 .ms-stage .sky-controls i { background: var(--line); width: 1px; height: 17px; margin: 0 3px; flex: none; }
 .ms-stage .ms-reset-tab, .ms-blank { z-index: 1; position: absolute; padding: 7px 12px; background: #0b1729ef; border: 1px solid var(--line); top: 44px; border-radius: 10px; font-size: 12px; }
 .ms-blank { top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 10px; }
@@ -162,17 +162,17 @@
   .ms-tools { margin-inline: auto; width: min(100%, 620px); }
   .ms-types { max-width: 580px; }
 }
-@media (min-width: 680px) {
+@media (min-width: 600px) {
   .ms-universe { padding-top: var(--safe-top); padding-bottom: calc(14px + var(--safe-bottom)); }
   .ms-heading { padding-top: 14px; }
   .ms-panel { flex-basis: min(28dvh, 310px); }
 }
-@media (min-width: 840px), (min-width: 585px) and (max-height: 530px) {
+@media (min-width: 780px), (min-width: 585px) and (max-height: 540px) {
   .ms-workspace { flex-direction: row; gap: var(--gap); }
-  .ms-panel { flex: 0 0 clamp(226px, 29vw, 345px); }
-  .ms-tools { position: absolute; top: calc(16px + var(--safe-top)); right: calc(122px + var(--gap)); width: clamp(244px, 42vw, 520px); }
+  .ms-panel { flex: 0 0 clamp(220px, 30vw, 340px); }
+  .ms-tools { position: absolute; top: calc(16px + var(--safe-top)); right: calc(122px + var(--gap)); width: clamp(210px, 38vw, 480px); }
   .ms-recent > button { min-height: auto; padding-block: 14px; }
-  .ms-recent p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; }
+  .ms-recent p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
   .ms-panel header { gap: 9px; padding-inline: 10px 4px; }
   .ms-panel .ms-panel-head button { font-size: 12px; gap: 3px; }
   .ms-panel .ms-panel-head button:last-child svg { display: none; }
@@ -214,30 +214,14 @@
   .ms-heading span { max-width: 146px; }
   .ms-list { gap: 3px; }
 }
-@media (max-width: 355px) {
-  .edca-topbar { padding-inline: 8px; gap: 3px; }
-  .edca-top-actions { gap: 5px; }
-  .edca-brand { gap: 5px; font-size: 14px; }
-  .edca-top-actions .btn-primary { padding-inline: 6px !important; }
-  .ms-stage .sky-controls .sky-percent { font-size: 10.5px; }
+@media (max-width: 460px) {
+  .ms-stage .sky-controls .sky-percent { font-size: 10.5px; flex-basis: 40px; }
   .ms-panel header button svg { width: 13px; }
   .ms-panel header button { white-space: nowrap; }
 }
 .m-view-seg .m-view-seg-btn:not(.active) { color: #b2c1d7; }
 
-@media (min-width: 680px) and (max-height: 555px) {
-  .edca-right-rail { padding-block: 5px; gap: 5px; overflow-y: auto; }
-  .edca-rail-brand { display: none; }
-  .edca-rail-nav, .edca-rail-footer { gap: 3px; }
-  .edca-rail-btn { min-height: 44px; padding-block: 4px; gap: 2px; }
-  .edca-rail-add { min-height: 42px; padding-block: 3px; }
-  .edca-rail-status { padding-block: 6px; flex-direction: row; }
-}
-@media (max-width: 679px) and (max-height: 610px) {
-  .edca-bottom-btn { min-height: 43px; padding-block: 3px; }
-  .edca-topbar { padding-block: calc(5px + var(--safe-top)) 5px; }
-}
-@media (max-width: 840px) and (min-width: 585px) and (max-height: 530px) {
+@media (max-width: 840px) and (min-width: 585px) and (max-height: 540px) {
   .ms-heading .ms-list { padding-inline: 8px; }
-  .ms-tools { width: calc(100% - 274px); right: 118px; }
+  .ms-tools { width: calc(100% - 260px); right: 118px; }
 }

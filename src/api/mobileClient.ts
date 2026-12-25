@@ -341,24 +341,25 @@ async function req<T = any>(
   method: string,
   path: string,
   body?: any,
-  overrideConfig?: ServerConfig
+  overrideConfig?: ServerConfig,
+  peerIdOverride?: string
 ): Promise<T> {
   const prefs = loadTsnetPrefs();
   if (!overrideConfig && prefs.mode === "tsnet") {
     if (prefs.mockMode) throw new Error("模拟模式不能访问电脑数据");
-    const peerId = prefs.selectedPeerId;
+    const peerId = (peerIdOverride || prefs.selectedPeerId || "").trim();
     if (!peerId) throw new Error("请在「设备互联」重新选择电脑");
     const reply = await EdcaTsnet.business({ peerId, payload: JSON.stringify({method, path, body}) });
     const result = "responseJson" in reply ? JSON.parse(reply.responseJson) : reply;
     const current = loadTsnetPrefs();
-    if (current.mode !== "tsnet" || current.selectedPeerId !== peerId || current.mockMode)
+    if (current.mode !== "tsnet" || current.mockMode || (!peerIdOverride && current.selectedPeerId !== peerId))
       throw new Error("连接设备已切换，请刷新");
     if (!(result.status >= 200 && result.status < 300)) {
       if (path === "/api/health" && result.status === 403 && result.data?.error === "device_not_authorized")
         return {ok:false, scopes:[], waitingForGrant:true} as T;
       const messages: Record<string,string> = {
         device_not_authorized: "请在电脑端「设备互联」中授权这台手机",
-        operation_not_allowed: "该操作未授权或仅能在电脑端进行",
+        operation_not_allowed: "该操作未授权，或电脑端 EDCA 尚未重启更新",
         desktop_update_required: "请更新并完全重启电脑端 EDCA",
         link_unavailable: "私网状态正在变化，稍后会自动重试（link_unavailable）",
         desktop_unreachable: "无法连接电脑，请检查电脑端互联引擎是否已启动",
@@ -409,8 +410,9 @@ async function req<T = any>(
 }
 
 export const mobileApi = {
-  health: (cfg?: ServerConfig) => req<any>("GET", "/api/health", undefined, cfg),
-  spaces: () => req<{ spaces: Array<{ space_id: string; name: string }> }>("GET", "/api/spaces"),
+  health: (cfg?: ServerConfig, peerId?: string) => req<any>("GET", "/api/health", undefined, cfg, peerId),
+  spaces: (peerId?: string) =>
+    req<{ spaces: Array<{ space_id: string; name: string }> }>("GET", "/api/spaces", undefined, undefined, peerId),
 
   // Memories
   memoriesManifest: () =>
@@ -455,19 +457,23 @@ export const mobileApi = {
       "GET",
       `/api/groups/sessions?agent_type=${encodeURIComponent(agentType)}&limit=${limit}`
     ),
-  groupList: () => req<{ groups: GroupSummary[] }>("GET", "/api/groups"),
+  groupList: (peerId?: string) =>
+    req<{ groups: GroupSummary[] }>("GET", "/api/groups", undefined, undefined, peerId),
   groupDetail: (groupId: string, afterMessageId?: string) => {
     const qs = afterMessageId ? `?after_message_id=${encodeURIComponent(afterMessageId)}` : "";
     return req<GroupDetail>("GET", `/api/groups/${encodeURIComponent(groupId)}${qs}`);
   },
-  groupCreate: (payload: {
-    name: string;
-    description?: string;
-    workspace_dir?: string;
-    space_id?: string;
-    access_mode?: "workspace_write" | "read_only";
-    max_rounds?: number;
-  }) => req<{ ok: boolean; group?: GroupSummary }>("POST", "/api/groups", payload),
+  groupCreate: (
+    payload: {
+      name: string;
+      description?: string;
+      workspace_dir?: string;
+      space_id?: string;
+      access_mode?: "workspace_write" | "read_only";
+      max_rounds?: number;
+    },
+    peerId?: string
+  ) => req<{ ok: boolean; group?: GroupSummary }>("POST", "/api/groups", payload, undefined, peerId),
   groupUpdate: (groupId: string, patch: Partial<GroupSummary>) =>
     req<{ ok: boolean; group: GroupSummary }>("PATCH", `/api/groups/${encodeURIComponent(groupId)}`, patch),
   groupDelete: (groupId: string) =>

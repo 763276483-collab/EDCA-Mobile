@@ -1,0 +1,283 @@
+.phoneStudy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--safe-top) 0 var(--safe-bottom);
+  color: var(--ink-primary);
+  background: var(--bg-app);
+  font-size: 14px;
+}
+.phoneStudy button,
+.studyMark button,
+.phoneStudy input,
+.phoneStudy textarea,
+.studyMark textarea {
+  font: inherit;
+  color: inherit;
+  border-radius: 11px;
+}
+.phoneStudy input[hidden] {
+  display: none;
+}
+.phoneStudy button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 42px;
+  min-width: 37px;
+  padding: 7px;
+  color: var(--ink-primary);
+  background: var(--bg-paper);
+  border: 1px solid var(--border-hairline);
+}
+.phoneStudy button:active {
+  background: var(--bg-selected);
+}
+.phoneStudy button:disabled {
+  opacity: 0.42;
+}
+.phoneStudy .primary {
+  background: var(--accent);
+  color: var(--bg-app);
+  font-weight: 600;
+}
+.phoneStudy small {
+  color: var(--ink-secondary);
+  line-height: 1.65;
+  font-size: 12px;
+}
+.readHeading,
+.readLine,
+.readFoot,
+.readCard {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex: none;
+}
+.readHeading,
+.readFoot {
+  background: var(--bg-panel);
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.readHeading strong {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 16px;
+  padding-left: 5px;
+}
+.readHeading button,
+.readFoot button,
+.readCard button {
+  border-color: transparent;
+  background: transparent;
+}
+.readLine button {
+  flex: 1;
+}
+.readStack {
+  width: 100%;
+  max-width: 780px;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  margin: 0 auto;
+  overflow: auto;
+  padding: 14px;
+  gap: 12px;
+}
+.phoneStudy .readTile,
+.readingGuide,
+.readCard button:first-child {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.phoneStudy .readTile {
+  padding: 21px;
+  border-radius: 18px;
+  background: linear-gradient(125deg, var(--bg-selected), var(--bg-panel));
+  min-height: 165px;
+}
+.readTile svg,
+.readTile small,
+.readingGuide svg {
+  color: var(--accent);
+}
+.readTile span,
+.readingGuide p {
+  color: var(--ink-secondary);
+  line-height: 1.7;
+}
+.readTile small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.readTile b,
+.readingGuide b {
+  font-size: 18px;
+}
+.readingGuide {
+  margin: auto;
+  align-items: center;
+  text-align: center;
+  max-width: 300px;
+}
+.readCard {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  padding: 4px;
+  gap: 0;
+}
+.readCard button:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.phoneStudy .readError {
+  color: #ec7676;
+  overflow-wrap: anywhere;
+}
+.phoneStudy input,
+.phoneStudy textarea {
+  background: var(--bg-paper);
+  border: 1px solid var(--border-hairline);
+  padding: 12px;
+  width: 100%;
+  font-size: 16px;
+}
+.phoneStudy textarea {
+  flex: 1;
+  min-height: 130px;
+}
+.readHint {
+  text-align: center;
+  padding: 4px 0;
+}
+.phoneStudy .stRead {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  position: relative;
+  background: var(--bg-paper);
+}
+.phoneStudy .stRead article {
+  padding: 16px 14px 42px;
+  line-height: 1.95;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.phoneStudy article pre {
+  white-space: pre-wrap;
+}
+.phoneStudy .stRead,
+.phoneStudy article,
+.phoneStudy article *,
+.studyText,
+.studyText span {
+  user-select: text !important;
+  -webkit-user-select: text !important;
+}
+.studyPaper {
+  position: relative;
+  overflow: hidden;
+  background: #fff;
+}
+.studyPaper canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.studyText {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  text-align: initial;
+  line-height: 1;
+  transform-origin: 0 0;
+  text-size-adjust: none;
+  -webkit-text-size-adjust: none;
+}
+.studyText :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+}
+.studyText ::selection {
+  background: #009ae855;
+}
+.readFoot {
+  padding: 6px 4px;
+  gap: 0;
+  font-size: 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.readFoot button:last-child {
+  color: var(--accent);
+  background: var(--bg-selected);
+}
+.studyMark {
+  max-height: calc(var(--visible-height, 100dvh) - 22px);
+  line-height: 1.45;
+}
+.studyMark button {
+  min-height: 39px;
+  justify-content: center;
+}
+.studyMark .markHead .swatch {
+  min-height: 23px;
+  width: 23px;
+  height: 23px;
+  margin: 0 3px;
+}
+.studyMark textarea {
+  font-size: 16px;
+  min-height: 82px;
+  max-height: 25dvh;
+  margin-bottom: 0;
+}
+.studyMark .markEntry {
+  display: block;
+  text-align: left;
+}
+.studyMark button.done {
+  color: var(--bg-app);
+}
+.studyMark.pick {
+  max-width: 95vw;
+  gap: 3px;
+}
+.studyMark.pick button {
+  padding-inline: 12px;
+}
+.studyMark blockquote {
+  margin: 5px 0;
+}
+@media (max-height: 440px) {
+  .studyMark.edit {
+    padding: 7px;
+  }
+  .studyMark blockquote {
+    max-height: 24px;
+  }
+  .studyMark textarea {
+    height: 70px;
+    min-height: 58px;
+  }
+}

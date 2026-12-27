@@ -11,5 +11,6 @@ export default defineConfig({
   build: {
     outDir: "dist",
     sourcemap: false,
+    rollupOptions:{output:{assetFileNames:a=>a.name?.endsWith(".mjs")?"assets/[name]-[hash].js":"assets/[name]-[hash][extname]"}} ,
   },
 });

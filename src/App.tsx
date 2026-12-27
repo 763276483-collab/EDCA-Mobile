@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, Cloud, Moon, Sparkles, Sun, Users } from "lucide-react";
+import { LayoutGrid, BarChart3, Cloud, Moon, Sparkles, Sun, Users } from "lucide-react";
 import { App as CapApp } from "@capacitor/app";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import { Capacitor } from "@capacitor/core";
@@ -15,7 +15,8 @@ import { GroupChatMobilePage } from "./pages/GroupChatMobilePage";
 import { UsageMobilePage } from "./pages/UsageMobilePage";
 import { ServerSettingsPage } from "./pages/ServerSettingsPage";
 
-type NavKey = "memories" | "groups" | "usage" | "connect";
+const MobileTools=React.lazy(()=>import("./study/MobileTools"));
+type NavKey = "tools" | "memories" | "groups" | "usage" | "connect";
 
 function computeCacheKey(): string {
   const prefs = loadTsnetPrefs();
@@ -83,6 +84,7 @@ export const App: React.FC = () => {
     memories: [],
     groups: [],
     usage: [],
+    tools: [],
     connect: [],
   });
   const navRef = useRef<NavKey>(nav);
@@ -111,6 +113,7 @@ export const App: React.FC = () => {
     if (fn) pageBackHandlersRef.current.groups = fn;
     else delete pageBackHandlersRef.current.groups;
   }, []);
+  const registerToolsBack=useCallback((fn:(()=>boolean)|null)=>{if(fn)pageBackHandlersRef.current.tools=fn;else delete pageBackHandlersRef.current.tools},[]);
   const registerUsageBack = useCallback((fn: (() => boolean) | null) => {
     if (fn) pageBackHandlersRef.current.usage = fn;
     else delete pageBackHandlersRef.current.usage;
@@ -561,6 +564,7 @@ export const App: React.FC = () => {
     () => [
       { key: "memories", label: "记忆库", shortLabel: "记忆", icon: <Sparkles size={18} /> },
       { key: "groups", label: "群聊协作", shortLabel: "群聊", icon: <Users size={18} /> },
+      { key: "tools", label:"工具库",shortLabel:"工具",icon:<LayoutGrid size={18}/> },
       { key: "usage", label: "用量统计", shortLabel: "用量", icon: <BarChart3 size={18} /> },
       { key: "connect", label: "设备互联", shortLabel: "互联", icon: <Cloud size={18} /> },
     ],
@@ -586,6 +590,7 @@ export const App: React.FC = () => {
     <div className="edca-shell">
       {/* Main Content — full height edge-to-edge on Xiaomi 18 Fold outer & inner screens */}
       <main className="edca-main">
+        {nav==="tools"&&<React.Suspense fallback={<p>加载工具库…</p>}><MobileTools register={registerToolsBack}/></React.Suspense>}
         {/* Retain views in memory across offline->online transitions so cached UI renders instantly. */}
         <div style={{ display: nav === "memories" ? "contents" : "none" }}>
           <MemoriesPage

@@ -16,6 +16,7 @@ import { MemoryItem, mobileApi } from "../api/mobileClient";
 import { loadCachedMemories, saveCachedMemories } from "../api/localCache";
 import { useRefreshPulse, type RailAction } from "../api/railActions";
 import { MobileMemoryStarfield } from "../components/MobileMemoryStarfield";
+import { SelectField } from "../components/SelectField";
 
 interface MemoriesPageProps {
   cacheKey?: string;
@@ -585,19 +586,17 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
           </div>
 
           <div className="m-mem-filters">
-            <select
+            <SelectField
               className="field-select"
               value={space}
-              onChange={(e) => setSpace(e.target.value)}
-              aria-label="记忆空间"
-            >
-              <option value="all">全部空间</option>
-              {spaces.map((s) => (
-                <option key={s.space_id} value={s.space_id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setSpace(v)}
+              ariaLabel="记忆空间"
+              title="选择记忆空间"
+              options={[
+                { value: "all", label: "全部空间" },
+                ...spaces.map((s) => ({ value: s.space_id, label: s.name })),
+              ]}
+            />
             <div className="m-mem-tabs" role="tablist" aria-label="记忆筛选">
               {(
                 [
@@ -767,26 +766,26 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
                 />
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                <label className="field">
+                <div className="field">
                   <span className="label">空间</span>
-                  <select className="field-select" value={newSpace} onChange={(e) => setNewSpace(e.target.value)}>
-                    {spaces.map((s) => (
-                      <option key={s.space_id} value={s.space_id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
+                  <SelectField
+                    className="field-select"
+                    value={newSpace}
+                    onChange={(v) => setNewSpace(v)}
+                    title="选择空间"
+                    options={spaces.map((s) => ({ value: s.space_id, label: s.name }))}
+                  />
+                </div>
+                <div className="field">
                   <span className="label">分类</span>
-                  <select className="field-select" value={newCategory} onChange={(e) => setNewCategory(e.target.value)}>
-                    {CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  <SelectField
+                    className="field-select"
+                    value={newCategory}
+                    onChange={(v) => setNewCategory(v)}
+                    title="选择分类"
+                    options={CATEGORIES.map((c) => ({ value: c, label: c }))}
+                  />
+                </div>
               </div>
               <div>
                 <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>关键词（逗号分隔）</div>

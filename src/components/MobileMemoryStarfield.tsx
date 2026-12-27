@@ -3,6 +3,7 @@ import { Activity, ChevronDown, ChevronRight, Clock3, Layers3, List, Pin, Refres
 import type { MemoryItem } from "../api/mobileClient";
 import { getClusterKey, getKindLabel, keys, KindFilter, kinds, makeSky } from "./constellation";
 import { StarMap } from "./StarMap";
+import { SelectField } from "./SelectField";
 import "../styles/starfield.css";
 
 interface MobileMemoryStarfieldProps {
@@ -134,12 +135,18 @@ export function MobileMemoryStarfield({
           placeholder="搜索记忆、关键词或项目" onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} />
         {query && <button aria-label="清空搜索" onClick={() => { onQuery(""); pick(null); }}><X /></button>}
       </label>
-      <label className="ms-space"><Layers3 />
-        <select value={space} aria-label="记忆空间" onChange={e => { onSpace(e.target.value); pick(null); setFilter("all"); }}>
-          <option value="all">全部空间</option>
-          {spaces.map(s => <option key={s.space_id} value={s.space_id}>{s.name}</option>)}
-        </select><ChevronDown />
-      </label>
+      <SelectField
+        className="ms-space"
+        value={space}
+        ariaLabel="记忆空间"
+        title="选择记忆空间"
+        leadingIcon={<Layers3 size={15} />}
+        onChange={(v) => { onSpace(v); pick(null); setFilter("all"); }}
+        options={[
+          { value: "all", label: "全部空间" },
+          ...spaces.map((s) => ({ value: s.space_id, label: s.name })),
+        ]}
+      />
     </div>
     {error && <div className="ms-error" role="alert">{error}</div>}
     <div className="ms-workspace">

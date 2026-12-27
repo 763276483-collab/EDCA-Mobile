@@ -2,6 +2,7 @@ import React,{useState,useEffect,useRef} from "react";
 import {Paperclip,Film,SlidersHorizontal,FileText,X,Wallet,Settings2,Clock3,ArrowUp,Check} from "lucide-react";
 import {mobileApi,type GroupDetail} from "../api/mobileClient";
 import {mobileSession,uid,upload,budgetSpec,windows,type Mission,type Session} from "../api/smartChat";
+import {SelectField} from "./SelectField";
 import "../styles/smart-chat.css";
 
 type Fields=Record<string,string>;
@@ -157,9 +158,8 @@ function Missions({detail,reload,api}:{detail:GroupDetail;reload:()=>Promise<voi
       <b>管理{list.length>1?" · "+list.length:""} ›</b>
     </button>
     {selected&&list.some(x=>x.mission_id===selected)&&<Sheet title="任务管理" close={close}>
-      <select aria-label="选择任务" value={selected} onChange={e=>select(e.target.value)}>
-        {list.map(x=><option key={x.mission_id} value={x.mission_id}>{labels[x.status]} · {x.prompt_preview||x.mission_id.slice(-6)}</option>)}
-      </select>
+      <SelectField ariaLabel="选择任务" title="选择任务" className="mc-select-btn" value={selected} onChange={v=>select(v)}
+        options={list.map(x=>({value:x.mission_id,label:`${labels[x.status]} · ${x.prompt_preview||x.mission_id.slice(-6)}`}))} />
       {wake?.next_run_at&&<p>预计复核 {new Date(wake.next_run_at).toLocaleString()}</p>}
       <MissionActions key={selected} m={m} api={api} reload={reload} close={close}/>
     </Sheet>}
@@ -304,11 +304,11 @@ export function SmartComposer({detail,connected,reload,scope,target,running,sett
       <p>选择这条消息的执行方式。参谋讨论与持久推进由全群参与，运行中只支持排队。</p>
       {(Object.keys(modes) as Mode[]).map(k=><button className="mc-choice" key={k} aria-pressed={plan.mode===k} onClick={()=>planSet({...plan,mode:k})}>{modes[k]}{plan.mode===k&&<Check size={18}/>}</button>)}
       {plan.mode==="council"&&<><p>第一轮独立作答，第二轮交叉评议，最后由主 Agent 汇总。</p>
-        <select aria-label="讨论轮数" value={plan.council_rounds} onChange={e=>planSet({...plan,council_rounds:+e.target.value})}><option value={1}>1 轮讨论</option><option value={2}>2 轮讨论</option></select></>}
+        <SelectField ariaLabel="讨论轮数" title="讨论轮数" className="mc-select-btn" value={String(plan.council_rounds)} onChange={v=>planSet({...plan,council_rounds:+v})} options={[{value:"1",label:"1 轮讨论"},{value:"2",label:"2 轮讨论"}]}/></>}
       {plan.mode==="goal"&&<><p>按长期目标依次推进，达到任一限制后暂停。</p>
-        <div className="mc-limits">{(["max_steps","budget_minutes"] as const).map(k=><label className="mc-number" key={k}>{k==="max_steps"?"步数上限":"分钟上限"}
-          <select value={plan[k]} onChange={e=>planSet({...plan,[k]:+e.target.value})}>
-          {(k==="max_steps"?Array.from({length:12},(_,i)=>i+1):Array.from({length:48},(_,i)=>5*(i+1))).map(n=><option key={n}>{n}</option>)}</select></label>)}</div></>}
+        <div className="mc-limits">{(["max_steps","budget_minutes"] as const).map(k=><div className="mc-number" key={k}><span>{k==="max_steps"?"步数上限":"分钟上限"}</span>
+          <SelectField className="mc-select-btn" title={k==="max_steps"?"步数上限":"分钟上限"} value={String(plan[k])} onChange={v=>planSet({...plan,[k]:+v})}
+            options={(k==="max_steps"?Array.from({length:12},(_,i)=>i+1):Array.from({length:48},(_,i)=>5*(i+1))).map(n=>({value:String(n),label:String(n)}))} /></div>)}</div></>}
       <footer><button onClick={()=>{open("");settings()}}>管理目标</button><button className="mc-primary" onClick={()=>open("")}>完成</button></footer>
     </Sheet>}
     {panel==="files"&&<Sheet title="添加附件" close={()=>open("")}>

@@ -36,6 +36,7 @@ import {
 } from "../api/mobileClient";
 import { bindToDevice } from "../api/smartChat";
 import { GroupTools, DeviceBoard, SessionActions } from "../components/GroupTools";
+import { SelectField } from "../components/SelectField";
 import { Capacitor } from "@capacitor/core";
 import {
   loadCachedGroupDetail,
@@ -1635,30 +1636,43 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                 );
               })()}
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                <label className="field">
+                <div className="field">
                   <span className="label">代码权限</span>
-                  <select className="field-select" value={newAccessMode} onChange={(e) => setNewAccessMode(e.target.value as any)}>
-                    <option value="workspace_write">允许读写代码</option>
-                    <option value="read_only">仅只读讨论</option>
-                  </select>
-                </label>
-                <label className="field">
+                  <SelectField
+                    className="field-select"
+                    title="代码权限"
+                    value={newAccessMode}
+                    onChange={(v) => setNewAccessMode(v as any)}
+                    options={[
+                      { value: "workspace_write", label: "允许读写代码" },
+                      { value: "read_only", label: "仅只读讨论" },
+                    ]}
+                  />
+                </div>
+                <div className="field">
                   <span className="label">最多分工轮次</span>
-                  <select className="field-select" value={newMaxRounds} onChange={(e) => setNewMaxRounds(Number(e.target.value))}>
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <option key={n} value={n}>{n} 轮</option>
-                    ))}
-                  </select>
-                </label>
+                  <SelectField
+                    className="field-select"
+                    title="最多分工轮次"
+                    value={String(newMaxRounds)}
+                    onChange={(v) => setNewMaxRounds(Number(v))}
+                    options={[1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: `${n} 轮` }))}
+                  />
+                </div>
               </div>
-              <label className="field">
+              <div className="field">
                 <span className="label">关联记忆空间</span>
-                <select className="field-select" value={newSpaceId} onChange={(e) => setNewSpaceId(e.target.value)}>
-                  {(createTargetSpaces.length > 0 ? createTargetSpaces : spaces).map((s) => (
-                    <option key={s.space_id} value={s.space_id}>{s.name}</option>
-                  ))}
-                </select>
-              </label>
+                <SelectField
+                  className="field-select"
+                  title="关联记忆空间"
+                  value={newSpaceId}
+                  onChange={(v) => setNewSpaceId(v)}
+                  options={(createTargetSpaces.length > 0 ? createTargetSpaces : spaces).map((s) => ({
+                    value: s.space_id,
+                    label: s.name,
+                  }))}
+                />
+              </div>
             </div>
             <div className="modal-footer">
               <button className="btn btn-ghost" onClick={() => setShowCreateModal(false)}>取消</button>
@@ -1715,13 +1729,19 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                   <span className="label">群内昵称</span>
                   <input className="field-input" placeholder="例如：gpt指挥" value={pickDisplayName} onChange={(e) => setPickDisplayName(e.target.value)} />
                 </label>
-                <label className="field">
+                <div className="field">
                   <span className="label">角色</span>
-                  <select className="field-select" value={pickRole} onChange={(e) => setPickRole(e.target.value as any)}>
-                    <option value="lead">主 Agent</option>
-                    <option value="worker">子 Agent</option>
-                  </select>
-                </label>
+                  <SelectField
+                    className="field-select"
+                    title="选择角色"
+                    value={pickRole}
+                    onChange={(v) => setPickRole(v as any)}
+                    options={[
+                      { value: "lead", label: "主 Agent" },
+                      { value: "worker", label: "子 Agent" },
+                    ]}
+                  />
+                </div>
               </div>
 
               <div>
@@ -1734,46 +1754,52 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                     {modelsLoading ? "扫描中..." : "重新扫描"}
                   </button>
                 </div>
-                <select className="field-select" value={pickModel} onChange={(e) => setPickModel(e.target.value)}>
-                  <option value="">沿用软件默认模型</option>
-                  {(modelCatalog?.models || []).map((m) => (
-                    <option key={m.id} value={m.id}>{m.label}</option>
-                  ))}
-                </select>
+                <SelectField
+                  className="field-select"
+                  title="选择模型"
+                  value={pickModel}
+                  onChange={(v) => setPickModel(v)}
+                  options={[
+                    { value: "", label: "沿用软件默认模型" },
+                    ...(modelCatalog?.models || []).map((m) => ({ value: m.id, label: m.label })),
+                  ]}
+                />
               </div>
 
               {pickAgentType === "codex" && allowedEfforts.length > 0 && (
-                <label className="field">
+                <div className="field">
                   <span className="label">Codex 推理强度</span>
-                  <select className="field-select" value={pickEffort} onChange={(e) => setPickEffort(e.target.value)}>
-                    {allowedEfforts.map((opt) => (
-                      <option key={opt.id || "default"} value={opt.id}>{opt.label}</option>
-                    ))}
-                  </select>
-                </label>
+                  <SelectField
+                    className="field-select"
+                    title="Codex 推理强度"
+                    value={pickEffort}
+                    onChange={(v) => setPickEffort(v)}
+                    options={allowedEfforts.map((opt) => ({ value: opt.id, label: opt.label }))}
+                  />
+                </div>
               )}
 
               <div>
                 <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>
                   绑定电脑端已有会话（{sessionsLoading ? "扫描中..." : `${localSessions.length} 条`}）
                 </div>
-                <select
+                <SelectField
                   className="field-select"
+                  title="绑定电脑端已有会话"
                   value={pickSessionId}
-                  onChange={(e) => {
-                    const sid = e.target.value;
+                  onChange={(sid) => {
                     setPickSessionId(sid);
                     const found = localSessions.find((s) => s.session_id === sid);
                     setPickSessionTitle(found?.title || "");
                   }}
-                >
-                  <option value="">新建独立会话（首次发言自动绑定）</option>
-                  {localSessions.map((s) => (
-                    <option key={s.session_id} value={s.session_id}>
-                      {s.title} ({s.session_id.slice(0, 10)})
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: "", label: "新建独立会话（首次发言自动绑定）" },
+                    ...localSessions.map((s) => ({
+                      value: s.session_id,
+                      label: `${s.title} (${s.session_id.slice(0, 10)})`,
+                    })),
+                  ]}
+                />
               </div>
             </div>
             <div className="modal-footer">
@@ -1821,12 +1847,26 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                   <input type="number" className="field-input" min={5} max={10080} value={schedIntervalMins} onChange={(e) => setSchedIntervalMins(Number(e.target.value))} />
                 </div>
               )}
-              <label className="field">
+              <div className="field">
                 <span className="label">执行方式</span>
-                <select className="field-select" value={advance?"goals":schedTarget} onChange={e=>{setAdvance(e.target.value==="goals");setSchedTarget(e.target.value==="goals"?"":e.target.value)}}>
-                  <option value="">主 Agent 分工</option><option value="goals">接力推进长期目标</option>
-                  {detail?.members.filter(m=>m.enabled).map(m=><option key={m.member_id} value={m.member_id}>{m.display_name}</option>)}
-                </select></label><label className="field">
+                <SelectField
+                  className="field-select"
+                  title="执行方式"
+                  value={advance ? "goals" : schedTarget}
+                  onChange={(v) => {
+                    setAdvance(v === "goals");
+                    setSchedTarget(v === "goals" ? "" : v);
+                  }}
+                  options={[
+                    { value: "", label: "主 Agent 分工" },
+                    { value: "goals", label: "接力推进长期目标" },
+                    ...(detail?.members.filter((m) => m.enabled).map((m) => ({
+                      value: m.member_id,
+                      label: m.display_name,
+                    })) || []),
+                  ]}
+                />
+              </div><label className="field">
                 <span className="label">指令内容</span>
                 <textarea className="field-textarea" rows={3} placeholder="到点自动发给群聊的指令…" value={schedPrompt} onChange={(e) => setSchedPrompt(e.target.value)} />
               </label>

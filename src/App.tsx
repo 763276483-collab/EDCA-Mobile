@@ -426,7 +426,8 @@ export const App: React.FC = () => {
     let cancelled = false;
 
     void CapApp.addListener("backButton", () => {
-      const dialog=document.querySelector<HTMLDialogElement>("dialog.mc-sheet[open]");
+      const dialogs=document.querySelectorAll<HTMLDialogElement>("dialog.mc-sheet[open]");
+      const dialog=dialogs[dialogs.length-1];
       if(dialog){dialog.querySelector<HTMLButtonElement>("header button")?.click();return}
       // 1. Let active page close top-most modal / drawer / detail / subpage
       const handled = pageBackHandlersRef.current[navRef.current]?.();

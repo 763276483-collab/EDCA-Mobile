@@ -5,6 +5,7 @@ import {bindToDevice} from "../api/smartChat";
 import type {TsnetPeerInfo} from "../api/tsnetPlugin";
 import {formatPeerShortName,getPeerAddress} from "../api/tsnetPrefs";
 import {Sheet} from "./SmartChat";
+import {SelectField} from "./SelectField";
 import "../styles/group-tools.css";
 
 type Base={detail:GroupDetail;reload:()=>Promise<void>};
@@ -99,7 +100,7 @@ export function GroupTools(props:Base&{device:string;memory:boolean;control:bool
   const [lead,leadSet]=useState("");
   const goals=detail.goals||[];
   const members=detail.members.filter(m=>m.enabled);
-  const options=members.map(m=><option value={m.member_id} key={m.member_id}>{m.display_name}</option>);
+  const memberOpts=members.map(m=>({value:m.member_id,label:m.display_name}));
   const stop=busy||!connected||!!detail.active_run;
   const saveGoal=async()=>{
     const {goal_id,...data}=goal;
@@ -111,9 +112,9 @@ export function GroupTools(props:Base&{device:string;memory:boolean;control:bool
       {goals.map(x=><button key={x.goal_id} className="gt-goal" onClick={()=>update(x)}><span>{x.title}</span><small>{states[x.status]} ›</small></button>)}
       <label>目标名称<input value={goal.title} placeholder="如完成副电脑联调" onChange={e=>update({...goal,title:e.target.value})}/></label>
       <label>验收标准<textarea value={goal.acceptance||""} onChange={e=>update({...goal,acceptance:e.target.value})}/></label>
-      <label>负责人<select value={goal.assignee_member_id||""} onChange={e=>update({...goal,assignee_member_id:e.target.value})}><option value="">自动分配</option>{options}</select></label>
+      <div className="gt-field"><span className="gt-field-label">负责人</span><SelectField className="gt-select" title="选择负责人" value={goal.assignee_member_id||""} onChange={v=>update({...goal,assignee_member_id:v})} options={[{value:"",label:"自动分配"},...memberOpts]}/></div>
       {goal.goal_id&&<>
-        <label>进度<select value={goal.status} onChange={e=>update({...goal,status:e.target.value})}>{Object.keys(states).map(s=><option key={s} value={s}>{states[s]}</option>)}</select></label>
+        <div className="gt-field"><span className="gt-field-label">进度</span><SelectField className="gt-select" title="选择进度" value={goal.status} onChange={v=>update({...goal,status:v})} options={Object.keys(states).map(s=>({value:s,label:states[s]}))}/></div>
         <label>备注<input value={goal.progress_note||""} onChange={e=>update({...goal,progress_note:e.target.value})}/></label>
         <button onClick={()=>update(blank)}>取消编辑</button><button disabled={stop} onClick={async()=>{if(confirm("删除这个目标？")&&await execute("DELETE","/goals/"+encodeURIComponent(goal.goal_id)))update(blank)}}>删除目标</button>
       </>}
@@ -123,9 +124,9 @@ export function GroupTools(props:Base&{device:string;memory:boolean;control:bool
       <label>群名称<input value={edit.name} onChange={e=>set({...edit,name:e.target.value})}/></label>
       <label>群说明<textarea value={edit.description} onChange={e=>set({...edit,description:e.target.value})}/></label>
       <label>工作目录<input value={edit.workspace_dir} onChange={e=>set({...edit,workspace_dir:e.target.value})}/></label>
-      <label>记忆空间<select value={edit.space_id} onChange={e=>set({...edit,space_id:e.target.value})}>{spaces.map(s=><option value={s.space_id} key={s.space_id}>{s.name}</option>)}</select></label>
+      <div className="gt-field"><span className="gt-field-label">记忆空间</span><SelectField className="gt-select" title="选择记忆空间" value={edit.space_id} onChange={v=>set({...edit,space_id:v})} options={spaces.map(s=>({value:s.space_id,label:s.name}))}/></div>
       <label>最大分工轮数<input type="number" min={1} max={6} value={edit.max_rounds} onChange={e=>set({...edit,max_rounds:+e.target.value})}/></label>
-      <label>代码权限<select value={edit.access_mode} onChange={e=>set({...edit,access_mode:e.target.value as typeof edit.access_mode})}><option value="read_only">只读</option><option value="workspace_write">读写代码</option></select></label>
+      <div className="gt-field"><span className="gt-field-label">代码权限</span><SelectField className="gt-select" title="选择代码权限" value={edit.access_mode} onChange={v=>set({...edit,access_mode:v as typeof edit.access_mode})} options={[{value:"read_only",label:"只读"},{value:"workspace_write",label:"读写代码"}]}/></div>
       {memory&&<label><input type="checkbox" checked={!!edit.auto_save_memory} onChange={e=>set({...edit,auto_save_memory:e.target.checked})}/>自动保存记忆</label>}
       <button className="mc-primary" disabled={stop||!edit.name.trim()||!Number.isInteger(edit.max_rounds)||edit.max_rounds<1||edit.max_rounds>6} onClick={()=>{
         const patch=Object.fromEntries(Object.entries(edit).filter(([k,v])=>v!==g[k as keyof GroupSummary]));
@@ -139,8 +140,8 @@ export function GroupTools(props:Base&{device:string;memory:boolean;control:bool
       <button className="mc-primary" disabled={stop} onClick={()=>{if(confirm("确认更改 "+device+" 上的工作目录授权和协作权限？"))void execute("PATCH","/policy",{extra_workspaces:dirs.split("\n").map(s=>s.trim()).filter(Boolean),allow_network:net,confirm_tool_install:install})}}>更新权限</button></>:<p>请在这台电脑的「设备互联」中单独授予电脑管理权限。</p>}
     </details>
     <details><summary>总结交接</summary>{memory?<><p>调用一次所选成员整理群聊记录并写入记忆库。</p>
-      <label>总结人<select value={who} onChange={e=>whoSet(e.target.value)}><option value="">选择成员</option>{options}</select></label>
-      <label>接任主 Agent<select value={lead} onChange={e=>leadSet(e.target.value)}><option value="">保持不变</option>{options}</select></label>
+      <div className="gt-field"><span className="gt-field-label">总结人</span><SelectField className="gt-select" title="选择总结人" value={who} onChange={v=>whoSet(v)} options={[{value:"",label:"选择成员"},...memberOpts]}/></div>
+      <div className="gt-field"><span className="gt-field-label">接任主 Agent</span><SelectField className="gt-select" title="选择接任主 Agent" value={lead} onChange={v=>leadSet(v)} options={[{value:"",label:"保持不变"},...memberOpts]}/></div>
       <button disabled={!who||stop} className="mc-primary" onClick={()=>{if(confirm("开始总结并存入记忆？"))void execute("POST","/summarize-handoff",{member_id:who,new_lead_member_id:lead},"已开始总结交接")}}>开始交接</button></>:<p>需要该电脑授予记忆库权限。</p>}</details>
     {status&&<p role="status">{status}</p>}
   </div>

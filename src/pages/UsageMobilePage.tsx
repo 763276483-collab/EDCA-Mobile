@@ -3,6 +3,7 @@ import { BarChart3, Loader2, RefreshCw, RotateCcw } from "lucide-react";
 import "../styles/pages-usage.css";
 import { mobileApi, UsageDailyPoint, UsageReport, UsageSourceKey } from "../api/mobileClient";
 import { useRefreshPulse, type RailAction } from "../api/railActions";
+import { SelectField } from "../components/SelectField";
 
 type ActivityMode = "daily" | "weekly" | "cumulative";
 
@@ -411,16 +412,17 @@ export const UsageMobilePage: React.FC<UsageMobilePageProps> = ({
             <div className="m-usage-card-head">
               <h3 className="m-usage-card-title">Token 活动</h3>
               <div className="m-usage-controls">
-                <select
+                <SelectField
                   className="field-select m-usage-year"
                   value={String(effYear)}
-                  onChange={(e) => setYear(Number(e.target.value))}
-                  aria-label="选择年份"
-                >
-                  {(report.available_years || [effYear]).map((y) => (
-                    <option key={y} value={y}>{y}年</option>
-                  ))}
-                </select>
+                  onChange={(v) => setYear(Number(v))}
+                  ariaLabel="选择年份"
+                  title="选择年份"
+                  options={(report.available_years || [effYear]).map((y) => ({
+                    value: String(y),
+                    label: `${y}年`,
+                  }))}
+                />
                 <div className="segmented" role="tablist" aria-label="活动展示方式">
                   {([["daily", "天"], ["weekly", "周"], ["cumulative", "累计"]] as const).map(([k, lbl]) => (
                     <button

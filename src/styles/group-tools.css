@@ -1,0 +1,25 @@
+.gt-open,.mc-plan button,.gt-member button{display:inline-flex;align-items:center;gap:4px;color:var(--accent);background:var(--accent-soft);font:inherit;font-size:12px;font-weight:600;border:0;border-radius:9px;min-height:32px;padding:4px 9px;cursor:pointer}
+.gt-open{margin-top:6px}
+.mc-plan{display:flex;align-items:center;gap:8px;min-width:0}
+.mc-plan span,.gt-member small,.gt-peer small,.gt-goal small{font-size:12px;color:var(--ink-secondary);font-weight:450}
+.mc-plan span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mc-plan button:last-child{background:none}
+.gt-peer{border:1px solid var(--border-strong);border-radius:16px;padding:14px;margin-bottom:10px;overflow-wrap:anywhere}
+.gt-peer small,.gt-member small{display:block;margin:6px 0}
+.gt-member div{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.gt-member button:disabled{opacity:.44}
+.mc-settings details{border-top:1px solid var(--border-hairline);padding-block:5px}
+.mc-settings summary{padding:12px 2px;cursor:pointer;font-weight:600;font-size:14px}
+.mc-settings details[open] summary{color:var(--accent)}
+.gt-box{margin-bottom:10px;overflow-wrap:anywhere}
+.gt-box label:not(:has(input[type=checkbox])){display:grid;gap:6px;margin:9px 0;color:var(--ink-secondary);font-size:13px}
+.gt-box label input:not([type=checkbox]),.gt-box label textarea,.gt-box label select{width:100%;min-width:0;min-height:42px;background:var(--bg-panel);font:inherit;font-size:14px;border:1px solid var(--border-strong);padding:9px;border-radius:10px;color:var(--ink-primary)}
+.gt-box label textarea{min-height:62px;resize:vertical}
+.gt-box .gt-goal{display:flex;justify-content:space-between;width:100%;background:var(--accent-soft);margin:6px 0;color:var(--accent)}
+.gt-peer button span,.gt-goal span{white-space:normal;text-align:left;flex:1;overflow-wrap:anywhere}
+@media(max-height:570px){.mc-plan button{min-height:27px}.mc-plan{min-height:27px}}
+
+dialog.mc-sheet.gt-desktop[open]{display:flex;flex-direction:column;background:var(--bg-panel);width:min(100vw,1100px);height:100dvh;max-width:100vw;max-height:100dvh;inset:0;margin:auto;padding:var(--safe-top,0px) 0 var(--safe-bottom,0px);border-radius:0}
+.gt-desktop iframe{border:none;flex:1;width:100%;min-height:0}
+dialog.gt-desktop header{padding:8px 15px;margin:0;background:var(--bg-panel);font-size:15px}
+.gt-desktop header strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

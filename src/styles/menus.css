@@ -1,0 +1,113 @@
+/* Unified touch surfaces on phones, foldables and tablets */
+.edca-shell{height:var(--visible-height,100dvh)}
+.edca-main .scroll-y{scroll-padding-bottom:24px}
+.gc-side-list>*,.modal-body>*,.m-connect-page>*,.m-usage-page>*{flex-shrink:0}
+.mc-drawer-title{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:calc(18px + var(--safe-top)) 16px 0}
+.mc-drawer-title>div{min-width:0}
+.mc-drawer-title small{display:block;font-size:12px;letter-spacing:.08em;color:var(--accent);margin-bottom:4px}
+.mc-drawer-title strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:18px}
+.mc-drawer-title button,.modal-header button{background:var(--bg-subtle);border-radius:50%;width:40px;height:40px;flex-shrink:0}
+.gc-side-head,.pane-right.drawer-open .gc-side-head{padding:14px 12px 12px}
+.gc-side-head .segmented,.m-mem-tabs,.tsnet-tabs,.m-usage-seg{border-radius:14px;background:var(--bg-subtle);border:1px solid var(--border-hairline);padding:3px;gap:3px}
+.gc-side-head .segmented{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.gc-side-head .segmented-btn,.m-mem-tab,.tsnet-tab,.m-usage-seg button{min-height:40px;font-size:13px;border-radius:11px;padding-inline:4px;white-space:nowrap;letter-spacing:0}
+.gc-side-head .segmented-btn.active,.m-mem-tab.active,.tsnet-tab.active,.m-usage-seg button.active{background:var(--bg-panel);color:var(--accent);box-shadow:0 2px 8px #0002;font-weight:700}
+.gc-side-list{padding:14px 13px calc(20px + var(--safe-bottom));gap:13px}
+.gc-side-list .gc-card{border-radius:18px;padding:14px;gap:9px}
+.gc-side-list .gc-card .btn,.gc-side-list .gc-card button{min-height:38px}
+.gc-side-list .gc-card-text,.gc-side-list .gc-card-name,.gc-side-list .gc-card-line{overflow-wrap:anywhere}
+.gc-side-list .btn-block,.modal-footer .btn{min-height:45px;border-radius:13px}
+.modal-backdrop{height:var(--visible-height,100dvh);z-index:150;overscroll-behavior:contain}
+.modal-card,.mc-sheet section{max-height:calc(var(--visible-height,100dvh) - var(--safe-top) - 24px)}
+.modal-header,.modal-footer{flex-shrink:0}
+.modal-header{padding:12px 16px;font-size:17px}
+.modal-body{min-height:0;overscroll-behavior:contain;scroll-padding-block:12px;gap:15px}
+.modal-body .field-select,.modal-body .field-input,.m-connect-page .field-input{min-height:44px;font-size:15px;border-radius:12px}
+.modal-body .field-textarea{font-size:15px;min-height:84px}
+.modal-footer>.btn:last-child{flex:1}
+.mc-sheet[open]{top:auto;bottom:calc(100% - var(--visible-height,100dvh));max-height:var(--visible-height,100dvh)}
+.mc-sheet section{scroll-padding-block:68px 80px}
+.gc-msg-meta,.gc-card-head,.gc-card-actions{flex-wrap:wrap}
+.gc-messages{padding:14px 12px;gap:17px}
+.gc-messages .msg-bubble{font-size:14px;line-height:1.65;overflow-wrap:anywhere}
+.gc-messages .msg-row{flex-shrink:0;min-width:0}
+.gc-chat-head{padding-inline:14px}
+.gc-chat-name{font-size:16px}
+.gc-chat-path{margin-top:3px}
+.gc-targets,.mc-files{scroll-snap-type:x proximity}
+.gc-targets>*,.mc-files>*{scroll-snap-align:start}
+.gc-side-list .btn,.gc-composer .gc-target,.mc-tools button,.edca-rail-act,.edca-rail-btn{touch-action:manipulation}
+.m-connect-page .tsnet-card,.m-connect-page .m-connect-hero{padding:15px;border-radius:18px;overflow-wrap:anywhere}
+.m-connect-page .tsnet-tab{min-height:44px}
+.m-mem-head .m-mem-filters{flex-wrap:wrap}
+.m-mem-filters .field-select{height:40px;max-width:100%}
+.m-mem-tabs{min-width:0;max-width:100%;overflow-x:auto}
+.m-mem-tab{flex-shrink:0;padding-inline:10px}
+.m-usage-seg button{overflow:hidden;text-overflow:ellipsis}
+.m-usage-page,.m-connect-page{min-width:0}
+@media(max-width:1039px){
+  .drawer-backdrop{z-index:110}
+  .pane-right.drawer-open{right:0;z-index:120;top:0;bottom:auto;width:min(420px,94vw);height:var(--visible-height,100dvh);padding:0 var(--safe-right) 0 0;border-radius:22px 0 0 22px}
+}
+@media(min-width:1040px){
+  .drawer-backdrop,.mc-drawer-title button{display:none}
+}
+@media(min-width:600px){
+  .mc-sheet[open]{top:0}
+}
+@media(max-width:599px){
+  .modal-backdrop{padding:0}
+  .modal-card{border-radius:25px 25px 0 0;padding-inline:var(--safe-left) var(--safe-right)}
+  .modal-header,.mc-sheet header{padding-top:18px}
+  .modal-header::before,.mc-sheet header::before{content:"";position:absolute;top:7px;left:50%;transform:translateX(-50%);width:34px;height:4px;border-radius:9px;background:var(--border-strong)}
+  .modal-header{position:relative}
+  .m-usage-page,.m-connect-page{padding-inline:10px}
+  .m-mem-filters .m-mem-tabs{margin-left:0}
+  .m-mem-tabs .m-mem-tab{padding-inline:8px}
+}
+@media(max-height:500px){
+  .modal-header,.modal-footer,.gc-side-head,.mc-drawer-title{padding-block:6px}
+  .modal-header::before,.mc-sheet header::before{display:none}
+  .mc-drawer-title small{display:none}
+  .gc-chat-path{display:none}
+  .gc-chat-head{padding-block:6px}
+  .mc-sheet section,.modal-card{max-height:calc(var(--visible-height,100dvh) - 6px)}
+}
+@media(prefers-reduced-motion:reduce){
+ .modal-card,.drawer-backdrop,.mc-sheet,.pane-right.drawer-open{animation:none!important}
+}
+.mc-settings h4{font-size:12px;color:var(--accent);margin:0 0 4px;letter-spacing:.045em}
+.mc-settings p+h4{border-top:1px solid var(--border-hairline);padding-top:16px}
+.mc-settings>label{flex-direction:row-reverse;justify-content:space-between;font-weight:600}
+.mc-settings>label+p{margin-top:0;color:var(--ink-secondary)}
+.mc-settings input[type=checkbox]{appearance:none;box-sizing:border-box;flex:none;width:42px;height:25px;border-radius:20px;background:var(--border-strong);border:0;padding:3px;cursor:pointer}
+.mc-settings input[type=checkbox]:before{content:"";display:block;border-radius:50%;width:19px;height:19px;background:#fff;box-shadow:0 1px 4px #0003;transition:transform .15s}
+.mc-settings input[type=checkbox]:checked{background:var(--accent)}
+.mc-settings input[type=checkbox]:checked:before{transform:translateX(17px);background:var(--accent-ink)}
+.mc-sheet button[aria-pressed=true]{color:var(--accent)}
+.mc-compose .mc-send,.mc-settings .mc-primary,.mc-sheet .mc-primary{color:var(--accent-ink)}
+.mc-tools button:first-of-type{position:relative}
+.mc-tools sup{position:absolute;right:0;top:1px;background:var(--accent);color:var(--accent-ink);font-size:10px;line-height:15px;width:15px;border-radius:10px}
+.mc-hint{color:var(--ink-secondary);font-size:12px;padding:2px 4px}
+.mc-option-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.mc-option-grid button{min-height:44px;overflow-wrap:anywhere;white-space:normal;border-radius:12px}
+.gc-messages .msg-row.system .msg-bubble{border-radius:13px;color:var(--ink-secondary);line-height:1.6;padding:9px 12px}
+.gc-messages .msg-row.system{max-width:100%}
+.gc-chat-path{font-family:inherit;color:var(--ink-secondary);font-size:12px}
+.mc-avatar{flex:none;display:grid;place-items:center;width:37px;height:37px;border-radius:13px;color:var(--accent);background:var(--accent-soft);font-size:17px;font-weight:700}
+.gc-group-card:nth-child(3n+2) .mc-avatar{color:var(--accent-3);background:rgba(152,116,255,.12)}
+.gc-group-card:nth-child(3n) .mc-avatar{color:var(--accent-2);background:rgba(0,159,230,.12)}
+.gc-group-card .gc-group-name>span:not(.mc-avatar){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.gc-group-card .gc-group-meta{padding-left:44px;margin-top:0;flex-wrap:wrap}
+.gc-group-card .gc-group-name{line-height:1.4;align-items:flex-start;justify-content:flex-start}
+.gc-group-card .mc-avatar{margin-bottom:-16px}
+.gc-group-card{border-radius:16px;padding:14px 12px}
+
+.gc-side-list button[aria-label="移除成员"]{min-width:42px}
+@media(max-width:440px){
+  .gc-card .gc-card-head{flex-wrap:wrap}
+  .mc-sheet .mc-number{font-size:12px}
+  .m-mem-head .m-mem-tabs{width:100%;display:flex}
+  .m-mem-head .m-mem-tabs button{flex:1;min-height:38px}
+  .m-usage-seg .segmented-btn{min-height:40px;font-size:12px}
+}

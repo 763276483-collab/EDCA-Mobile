@@ -1244,6 +1244,27 @@ select option {
   filter: drop-shadow(0 0 6px rgba(94, 234, 212, 0.55));
 }
 
+.edca-failover-restore {
+  position: absolute;
+  left: 50%;
+  top: calc(10px + var(--safe-top));
+  transform: translateX(-50%);
+  z-index: 88;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  color: var(--status-ok);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--glass-rim), 0 10px 26px rgba(2, 6, 18, 0.42);
+  animation: edca-fade-in 200ms var(--ease) both;
+}
+
 .edca-back-toast {
   position: absolute;
   left: 50%;

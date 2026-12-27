@@ -73,6 +73,8 @@ export interface AgentModelCatalog {
 }
 
 export interface GroupPolicy {
+  auto_effort_enabled?: boolean;
+  quota_max_retries?: number;
   quota_auto_wakeup?: boolean;
   quota_wakeup_buffer_minutes?: number;
   quota_fallback_wait_minutes?: number;
@@ -245,6 +247,7 @@ export interface GroupSummary {
 }
 
 export interface GroupMember {
+  context_stats?: {percent:number;est_tokens:number;has_digest:boolean};
   member_id: string;
   group_id: string;
   agent_type: "codex" | "antigravity" | "dsh";
@@ -293,7 +296,10 @@ export interface MemoryManifestItem {
   pinned?: boolean;
 }
 
+export type Goal={goal_id:string;title:string;acceptance:string;status:string;progress_note:string;assignee_member_id:string};
 export interface GroupDetail {
+  goals?: Goal[];
+  missions?: import("./smartChat").Mission[];
   group: GroupSummary;
   members: GroupMember[];
   messages: GroupMessage[];
@@ -337,14 +343,16 @@ export function saveServerConfig(cfg: ServerConfig): ServerConfig {
   return clean;
 }
 
-async function req<T = any>(
+export async function req<T = any>(
   method: string,
   path: string,
   body?: any,
   overrideConfig?: ServerConfig,
-  peerIdOverride?: string
+  peerIdOverride?: string,
+  signal?: AbortSignal
 ): Promise<T> {
   const prefs = loadTsnetPrefs();
+  if (peerIdOverride && (prefs.mode !== "tsnet" || overrideConfig)) throw Error("切换电脑后请重新选择目标");
   if (!overrideConfig && prefs.mode === "tsnet") {
     if (prefs.mockMode) throw new Error("模拟模式不能访问电脑数据");
     const peerId = (peerIdOverride || prefs.selectedPeerId || "").trim();
@@ -352,7 +360,7 @@ async function req<T = any>(
     const reply = await EdcaTsnet.business({ peerId, payload: JSON.stringify({method, path, body}) });
     const result = "responseJson" in reply ? JSON.parse(reply.responseJson) : reply;
     const current = loadTsnetPrefs();
-    if (current.mode !== "tsnet" || current.mockMode || (!peerIdOverride && current.selectedPeerId !== peerId))
+    if (current.mode !== "tsnet" || current.mockMode || current.selectedPeerId !== prefs.selectedPeerId)
       throw new Error("连接设备已切换，请刷新");
     if (!(result.status >= 200 && result.status < 300)) {
       if (path === "/api/health" && result.status === 403 && result.data?.error === "device_not_authorized")
@@ -369,7 +377,7 @@ async function req<T = any>(
         invalid_request_size: "发送内容过长，请分段发送",
       };
       const error = result.data?.error;
-      throw Object.assign(new Error(messages[error] || error || "电脑连接失败，请检查互联引擎"), {code:error});
+      throw Object.assign(new Error(messages[error] || error || "电脑连接失败，请检查互联引擎"), {code:error,status:result.status,detail:result.data});
     }
     return result.data as T;
   }
@@ -389,12 +397,15 @@ async function req<T = any>(
   }
 
   const resp = await fetch(url, {
+    signal,
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
   const text = await resp.text();
+  if (!overrideConfig && (loadTsnetPrefs().mode!=="manual" || JSON.stringify(cfg)!==JSON.stringify(loadServerConfig())))
+    throw Error("连接已切换，请在原电脑核对结果");
   let data: any = {};
   try {
     data = text ? JSON.parse(text) : {};
@@ -404,7 +415,7 @@ async function req<T = any>(
 
   if (!resp.ok) {
     const msg = data?.error || data?.reason || `HTTP ${resp.status}`;
-    throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+    throw Object.assign(new Error(typeof msg === "string" ? msg : JSON.stringify(msg)),{status:resp.status,detail:data});
   }
   return data as T;
 }

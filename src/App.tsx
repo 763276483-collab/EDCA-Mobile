@@ -10,6 +10,7 @@ import type { RailAction } from "./api/railActions";
 import { EdcaTsnet, type TsnetPeerInfo } from "./api/tsnetPlugin";
 import { getPeerAddress, getSelectableDesktopPeers, loadTsnetPrefs, saveTsnetPrefs } from "./api/tsnetPrefs";
 import { MemoriesPage } from "./pages/MemoriesPage";
+import type {Draft} from "./components/SmartChat";
 import { GroupChatMobilePage } from "./pages/GroupChatMobilePage";
 import { UsageMobilePage } from "./pages/UsageMobilePage";
 import { ServerSettingsPage } from "./pages/ServerSettingsPage";
@@ -46,9 +47,15 @@ export const App: React.FC = () => {
   const [scopes, setScopes] = useState<string[]>([]);
   const [transportMode, setTransportMode] = useState<"tsnet" | "manual">(() => loadTsnetPrefs().mode);
   const [activePeerId, setActivePeerId] = useState<string>(() => loadTsnetPrefs().selectedPeerId);
+  const [activeDeviceRole, setActiveDeviceRole] = useState<"host" | "client" | "">("");
+  const [activeFailover, setActiveFailover] = useState(false);
+  const [autoFailedOverFrom, setAutoFailedOverFrom] = useState<string>("");
   const [peers, setPeers] = useState<TsnetPeerInfo[]>([]);
   const [pendingOpenGroup, setPendingOpenGroup] = useState<{ peerId: string; groupId: string } | null>(null);
   const [cacheKey, setCacheKey] = useState<string>(computeCacheKey);
+  const peersRef = useRef<TsnetPeerInfo[]>([]);
+  peersRef.current = peers;
+  const failoverInProgressRef = useRef(false);
   const [connectionVersion, setConnectionVersion] = useState(0);
   const [waitingForGrant, setWaitingForGrant] = useState(false);
   const [authResolved, setAuthResolved] = useState(false);
@@ -56,7 +63,20 @@ export const App: React.FC = () => {
   const [spaces, setSpaces] = useState<Array<{ space_id: string; name: string }>>([
     { space_id: "personal", name: "个人生活" },
   ]);
+  const draftsByPeer=useRef(new Map<string,Map<string,Draft>>());
+  const chatDrafts=useMemo(()=>{
+    const all=draftsByPeer.current;
+    const peerDrafts=all.get(cacheKey)||new Map<string,Draft>();
+    all.set(cacheKey,peerDrafts);
+    if(all.size>8)all.delete(all.keys().next().value!);
+    return peerDrafts;
+  },[cacheKey]);
   const [memoryRevision, setMemoryRevision] = useState(0);
+  useEffect(()=>{
+    const changed=()=>setMemoryRevision(n=>n+1);
+    window.addEventListener("edca-memory-changed",changed);
+    return ()=>window.removeEventListener("edca-memory-changed",changed);
+  },[]);
   const [openAddTrigger, setOpenAddTrigger] = useState(0);
   const [backToast, setBackToast] = useState("");
   const [railActionsMap, setRailActionsMap] = useState<Record<NavKey, RailAction[]>>({
@@ -198,17 +218,28 @@ export const App: React.FC = () => {
         const nextScopes = Array.isArray(res?.scopes) ? res.scopes.filter((s: unknown) => typeof s === "string") : [];
         const ok = Boolean(res?.ok) && nextScopes.length > 0;
         const isWaiting = res?.waitingForGrant === true;
+        const devRole = res?.device_role === "client" ? "client" : res?.device_role === "host" ? "host" : "";
         transientMissRef.current = 0;
         setWaitingForGrant(isWaiting);
         setAuthResolved(true);
         setConnected(ok);
         setScopes(nextScopes);
+        setActiveDeviceRole(devRole);
+        setActiveFailover(Boolean(res?.failover_active));
+        if (ok && devRole === "host") {
+          setAutoFailedOverFrom("");
+          const curPrefs = loadTsnetPrefs();
+          if (curPrefs.primaryPeerId !== curPrefs.selectedPeerId) {
+            saveTsnetPrefs({ ...curPrefs, primaryPeerId: curPrefs.selectedPeerId });
+          }
+        }
         setConnectError(ok ? "" : "电脑端尚未授权这台手机访问记忆库或群聊。");
         if (nextCacheKey) {
           if (isWaiting || !nextScopes.includes("memory")) {
             void clearScopeCache(nextCacheKey, "memory");
           }
           if (isWaiting || !nextScopes.includes("chat")) {
+            draftsByPeer.current.get(nextCacheKey)?.clear();
             void clearScopeCache(nextCacheKey, "chat");
           }
         }
@@ -225,7 +256,7 @@ export const App: React.FC = () => {
         }
       } catch (e: any) {
         if (seq !== probeSeqRef.current) return;
-        const transient = ["desktop_unreachable", "link_unavailable"].includes(e?.code);
+        const transient = ["desktop_unreachable", "link_unavailable", "peer_unavailable"].includes(e?.code);
         if (transient && isOnlineRef.current && transientMissRef.current < 1) {
           transientMissRef.current += 1;
           return;
@@ -233,7 +264,53 @@ export const App: React.FC = () => {
         setConnected(false);
         setScopes([]);
         setWaitingForGrant(false);
+        setActiveDeviceRole("");
+        setActiveFailover(false);
         setConnectError(e?.message || "无法通过内嵌私网连接电脑端业务服务。");
+
+        // Automatic Failover: when primary PC is offline/unreachable, automatically fail over to an online authorized secondary PC!
+        if (transient && navRef.current==="memories" && !failoverInProgressRef.current) {
+          const candidates = getSelectableDesktopPeers(peersRef.current, prefs.selectedPeerId).filter(
+            (p) => p.id !== prefs.selectedPeerId && p.online
+          );
+          if (candidates.length > 0) {
+            failoverInProgressRef.current = true;
+            void (async () => {
+              try {
+                for (const alt of candidates) {
+                  try {
+                    const altRes = await mobileApi.health(undefined, alt.id);
+                    const altScopes = Array.isArray(altRes?.scopes) ? altRes.scopes : [];
+                    if (altRes?.ok && altScopes.length > 0) {
+                      const cur = loadTsnetPrefs();
+                      if (navRef.current!=="memories" || seq!==probeSeqRef.current || cur.mode !== "tsnet" || cur.selectedPeerId !== prefs.selectedPeerId) return;
+                      const addr = getPeerAddress(alt);
+                      saveTsnetPrefs({
+                        ...cur,
+                        primaryPeerId: cur.primaryPeerId || cur.selectedPeerId,
+                        selectedPeerId: alt.id,
+                        selectedPeerKey: addr,
+                        selectedPeerName: alt.hostname || addr,
+                      });
+                      setAutoFailedOverFrom(cur.primaryPeerId || cur.selectedPeerId);
+                      setActivePeerId(alt.id);
+                      setCacheKey(`tsnet:${alt.id}`);
+                      setConnectionVersion((v) => v + 1);
+                      setBackToast("主设备暂不在线，已自动切换至副设备接管服务");
+                      window.clearTimeout(backToastTimerRef.current);
+                      backToastTimerRef.current = window.setTimeout(() => setBackToast(""), 3600);
+                      return;
+                    }
+                  } catch {
+                    // try next candidate
+                  }
+                }
+              } finally {
+                failoverInProgressRef.current = false;
+              }
+            })();
+          }
+        }
       }
       return;
     }
@@ -251,11 +328,11 @@ export const App: React.FC = () => {
       return;
     }
     try {
-      await mobileApi.health(cfg);
+      const manualHealth=await mobileApi.health(cfg);
       if (seq !== probeSeqRef.current) return;
       setAuthResolved(true);
       setConnected(true);
-      setScopes(["memory", "chat"]);
+      setScopes(manualHealth?.scopes || (manualHealth?.mobile_control_version>=2?["memory","chat","control"]:["memory","chat"]));
       setConnectError("");
       try {
         const sp = await mobileApi.spaces();
@@ -349,6 +426,8 @@ export const App: React.FC = () => {
     let cancelled = false;
 
     void CapApp.addListener("backButton", () => {
+      const dialog=document.querySelector<HTMLDialogElement>("dialog.mc-sheet[open]");
+      if(dialog){dialog.querySelector<HTMLButtonElement>("header button")?.click();return}
       // 1. Let active page close top-most modal / drawer / detail / subpage
       const handled = pageBackHandlersRef.current[navRef.current]?.();
       if (handled) return;
@@ -416,6 +495,7 @@ export const App: React.FC = () => {
         selectedPeerKey: addr,
         selectedPeerName: peer.hostname || addr,
       });
+      setAutoFailedOverFrom("");
       if (openGroupId) {
         setPendingOpenGroup({ peerId: peer.id, groupId: openGroupId });
       } else {
@@ -424,6 +504,8 @@ export const App: React.FC = () => {
       setWaitingForGrant(false);
       setScopes([]);
       setConnected(false);
+      setActiveDeviceRole("");
+      setActiveFailover(false);
       setAuthResolved(false);
       setConnectError("正在切换电脑连接…");
       setActivePeerId(peer.id);
@@ -435,6 +517,12 @@ export const App: React.FC = () => {
     [probeConnection]
   );
 
+  const onlinePrimaryToRestore = useMemo(() => {
+    if (!autoFailedOverFrom || autoFailedOverFrom === activePeerId) return null;
+    const p = desktopPeers.find((x) => x.id === autoFailedOverFrom && x.online);
+    return p || null;
+  }, [autoFailedOverFrom, activePeerId, desktopPeers]);
+
   const canMemory = connected && scopes.includes("memory");
   const canChat = connected && scopes.includes("chat");
   const isTsnetMode = transportMode === "tsnet";
@@ -443,7 +531,13 @@ export const App: React.FC = () => {
 
   const statusText = connected
     ? isTsnetMode
-      ? "已授权"
+      ? activeDeviceRole === "client"
+        ? activeFailover
+          ? "副机代主"
+          : "副电脑"
+        : activeDeviceRole === "host"
+        ? "主电脑"
+        : "已授权"
       : "电脑在线"
     : !isTsnetMode ? "未连接" : waitingForGrant ? "待授权"
     : phase === "starting" || phase === "checking" ? "连接中"
@@ -451,7 +545,13 @@ export const App: React.FC = () => {
     : phase === "ready" && checking ? "检查中" : "未连接";
 
   const statusShort = connected
-    ? "在线"
+    ? activeDeviceRole === "client"
+      ? activeFailover
+        ? "代主"
+        : "副机"
+      : activeDeviceRole === "host"
+      ? "主机"
+      : "在线"
     : !isTsnetMode ? "离线" : waitingForGrant ? "待授"
     : phase === "starting" || phase === "checking" || phase === "discovering" ? "连接"
     : phase === "choose" ? "选机" : "离线";
@@ -467,6 +567,19 @@ export const App: React.FC = () => {
   );
 
   const activeRailActions = railActionsMap[nav] || [];
+  useEffect(()=>{
+    function escape(e:KeyboardEvent){
+      if(e.key!=="Escape"||document.querySelector("dialog[open]"))return;
+      const closer=Array.from(document.querySelectorAll<HTMLButtonElement>(".modal-header button,.mc-drawer-title button")).filter(b=>b.getClientRects().length>0).pop();
+      if(closer){e.preventDefault();closer.click()}
+    }
+    document.addEventListener("keydown",escape);
+    const view=window.visualViewport;
+    const resize=()=>document.documentElement.style.setProperty("--visible-height", (view?.height||window.innerHeight)+"px");
+    resize();
+    view?.addEventListener("resize",resize);
+    return ()=>{view?.removeEventListener("resize",resize);document.removeEventListener("keydown",escape)};
+  },[]);
 
   return (
     <div className="edca-shell">
@@ -491,15 +604,17 @@ export const App: React.FC = () => {
           />
         </div>
         <div style={{ display: nav === "groups" ? "contents" : "none" }}>
-          <GroupChatMobilePage
+          <GroupChatMobilePage peerDrafts={chatDrafts}
             active={nav === "groups"}
             onMemorySaved={() => setMemoryRevision(v => v + 1)}
-            key={`grp-${connectionVersion}`}
+            key={cacheKey+"-"+connectionVersion}
             cacheKey={cacheKey}
             revoked={chatRevoked}
             spaces={spaces}
             connected={canChat}
             canMemory={canMemory}
+            canControl={connected && scopes.includes("control")}
+            deviceRole={activeDeviceRole}
             isTsnetMode={isTsnetMode}
             connectError={waitingForGrant ? "" : connectError}
             onOpenConnect={() => switchNav("connect")}
@@ -513,7 +628,7 @@ export const App: React.FC = () => {
           />
         </div>
         <div style={{ display: nav === "usage" ? "contents" : "none" }}>
-          <UsageMobilePage
+          <UsageMobilePage key={cacheKey}
             active={nav === "usage"}
             connected={canChat}
             connectError={waitingForGrant ? "" : connectError}
@@ -555,6 +670,15 @@ export const App: React.FC = () => {
             }}
           />
         </div>
+        {onlinePrimaryToRestore && (
+          <button
+            type="button"
+            className="edca-failover-restore"
+            onClick={() => handleSelectPeer(onlinePrimaryToRestore)}
+          >
+            主设备已上线 · 点击切回主设备
+          </button>
+        )}
         {backToast && (
           <div className="edca-back-toast" role="status" aria-live="polite">
             {backToast}

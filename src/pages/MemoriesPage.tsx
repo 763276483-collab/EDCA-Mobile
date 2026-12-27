@@ -458,7 +458,7 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
       {
         id: "mem-add",
         label: "记一条",
-        title: "记录新记忆到电脑端 EDCA",
+        title: "新增记忆",
         icon: <Plus size={17} />,
         tone: "primary",
         disabled: !connected,
@@ -739,9 +739,9 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
       {/* Add Memory Modal */}
       {showAdd && (
         <div className="modal-backdrop" onClick={() => setShowAdd(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" role="dialog" aria-label="新增记忆" aria-modal="true" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <span>记录新记忆到电脑端 EDCA</span>
+              <span>新增记忆</span>
               <button className="btn btn-ghost btn-icon" aria-label="关闭" onClick={() => setShowAdd(false)}>
                 <X size={16} />
               </button>

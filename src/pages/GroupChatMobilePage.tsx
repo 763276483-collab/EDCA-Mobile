@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import "../styles/pages-groupchat.css";
+import {SmartComposer,WakeSettings,type Draft} from "../components/SmartChat";
 import {
   ArrowLeft,
   BookmarkPlus,
@@ -31,8 +32,10 @@ import {
   GroupSchedule,
   GroupSummary,
   LocalAgentSession,
-  mobileApi,
+  mobileApi as unboundApi,
 } from "../api/mobileClient";
+import { bindToDevice } from "../api/smartChat";
+import { GroupTools, DeviceBoard, SessionActions } from "../components/GroupTools";
 import { Capacitor } from "@capacitor/core";
 import {
   loadCachedGroupDetail,
@@ -41,10 +44,11 @@ import {
   saveCachedGroups,
 } from "../api/localCache";
 import { EdcaTsnet, type TsnetPeerInfo } from "../api/tsnetPlugin";
-import { getPeerAddress, loadTsnetPrefs } from "../api/tsnetPrefs";
+import { formatPeerShortName, getPeerAddress, getPeerRoleHint, loadTsnetPrefs } from "../api/tsnetPrefs";
 import { useRefreshPulse, type RailAction } from "../api/railActions";
 
 interface GroupChatMobilePageProps {
+  peerDrafts: Map<string,Draft>;
   cacheKey?: string;
   revoked?: boolean;
   spaces: Array<{ space_id: string; name: string }>;
@@ -52,6 +56,8 @@ interface GroupChatMobilePageProps {
   onMemorySaved: () => void;
   connected: boolean;
   canMemory?: boolean;
+  canControl?:boolean;
+  deviceRole?:string;
   isTsnetMode?: boolean;
   connectError?: string;
   onOpenConnect: () => void;
@@ -71,13 +77,13 @@ const AGENT_BADGE: Record<string, { label: string; color: string }> = {
 };
 
 export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
-  cacheKey = "",
+  peerDrafts,cacheKey = "",
   revoked = false,
   spaces,
   active,
   onMemorySaved,
   connected,
-  canMemory = false,
+  canMemory = false, canControl=false, deviceRole="",
   isTsnetMode = false,
   connectError,
   onOpenConnect,
@@ -89,6 +95,8 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
   onRailActions,
   onRegisterBackHandler,
 }) => {
+  const [mobileApi]=useState(()=>bindToDevice(unboundApi));
+  const deviceName=isTsnetMode?(deviceRole==="client"?"副电脑":deviceRole==="host"?"主电脑":"电脑")+" · "+(peers.find(x=>x.id===activePeerId)?.hostname||loadTsnetPrefs().selectedPeerName):"当前电脑";
   const [agents, setAgents] = useState<GroupAgentInfo[]>([]);
   const [quotas, setQuotas] = useState<AgentQuotaInfo[]>([]);
   const [groups, setGroups] = useState<GroupSummary[]>([]);
@@ -96,12 +104,21 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
   const refreshPulse = useRefreshPulse(680);
   const [activeGroupId, setActiveGroupId] = useState<string>("");
   const [detail, setDetail] = useState<GroupDetail | null>(null);
-  const [rightTab, setRightTab] = useState<"members" | "tasks" | "schedules">("members");
+  const [rightTab, setRightTab] = useState<"members" | "tasks" | "schedules" | "settings">("members");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  useEffect(()=>{
+    const wide=window.matchMedia("(min-width:1040px)");
+    const collapse=()=>{if(wide.matches)setDrawerOpen(false)};
+    wide.addEventListener("change",collapse);
+    return ()=>wide.removeEventListener("change",collapse);
+  },[]);
 
   // Schedule modal state
   const [showSchedModal, setShowSchedModal] = useState(false);
   const [schedTitle, setSchedTitle] = useState("");
+  const [advance,setAdvance]=useState(false);
+  const [schedTarget,setSchedTarget]=useState("");
+  const [editSchedule,setEditSchedule]=useState("");
   const [schedPrompt, setSchedPrompt] = useState("");
   const [schedType, setSchedType] = useState<"daily" | "interval" | "once">("once");
   const [schedDailyTime, setSchedDailyTime] = useState("09:00");
@@ -109,7 +126,10 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
   const [schedOnceAt, setSchedOnceAt] = useState("");
   const [schedSaving, setSchedSaving] = useState(false);
 
-  const [inputText, setInputText] = useState("");
+  const drafts=useRef(peerDrafts);
+  const targets=useRef(new Map<string,string>());
+  const scope = JSON.stringify([cacheKey,activePeerId,activeGroupId]);
+  useEffect(()=>{if(revoked){drafts.current.clear();targets.current.clear()}},[revoked]);
   const [targetMemberId, setTargetMemberId] = useState("");
   const [sending, setSending] = useState(false);
   const [pendingUserMsg, setPendingUserMsg] = useState<string>("");
@@ -126,7 +146,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
   const [createTargetDirs, setCreateTargetDirs] = useState<string[]>([]);
   const [createSubmitting, setCreateSubmitting] = useState(false);
   const [newName, setNewName] = useState("");
-  const [newWorkspace, setNewWorkspace] = useState("D:\\EDCA_Desktop_Release\\edca_desktop");
+  const [newWorkspace, setNewWorkspace] = useState("");
   const [newAccessMode, setNewAccessMode] = useState<"workspace_write" | "read_only">("workspace_write");
   const [newSpaceId, setNewSpaceId] = useState("personal");
   const [newMaxRounds, setNewMaxRounds] = useState(3);
@@ -270,15 +290,15 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
     if (!initialGroupId || !connected) return;
     setActiveGroupId(initialGroupId);
     setRightTab("members");
-    setDrawerOpen(true);
-    setSavedNotice("已在目标设备建群，请拉入 Agent 成员开始协作");
+    setDrawerOpen(false);
+    setSavedNotice("已打开目标电脑的群聊");
     window.setTimeout(() => setSavedNotice(""), 3200);
     onConsumedInitialGroup?.();
   }, [initialGroupId, connected, onConsumedInitialGroup]);
 
   useEffect(() => {
     if (activeGroupId) {
-      setTargetMemberId("");
+      setTargetMemberId(targets.current.get(scope)??drafts.current.get(scope)?.target??"");
       let cancelled = false;
       if (cacheKey && !revoked) {
         void loadCachedGroupDetail(cacheKey, activeGroupId).then((cached) => {
@@ -473,7 +493,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
         setCreateTargetHint(connected ? "" : "当前电脑尚未授权群聊协作");
         setCreateTargetSpaces(spaces);
         setCreateTargetDirs(defaultDirs);
-        if (defaultDirs[0]) setNewWorkspace(defaultDirs[0]);
+        setNewWorkspace(defaultDirs[0]||"");
         if (spaces.length > 0 && !spaces.some((s) => s.space_id === newSpaceId)) {
           setNewSpaceId(spaces[0].space_id);
         }
@@ -511,9 +531,11 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
         setCreateTargetSpaces(nextSpaces);
         setCreateTargetDirs(nextDirs);
         setNewSpaceId(nextSpaces[0].space_id);
-        if (nextDirs[0]) setNewWorkspace(nextDirs[0]);
+        setNewWorkspace(nextDirs[0]||"");
         setCreateTargetState("ready");
-        setCreateTargetHint("目标电脑已授权，可直接建群");
+        const roleLabel = health?.device_role === "client" ? "副设备" : health?.device_role === "host" ? "主设备" : "目标电脑";
+        const failoverNote = health?.failover_active ? "（主设备离线 · 热备代主中）" : "";
+        setCreateTargetHint(`${roleLabel}已授权${failoverNote}，可直接建群`);
       } catch (e: any) {
         if (seq !== createProbeSeqRef.current) return;
         setCreateTargetState("error");
@@ -526,24 +548,29 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
   const openCreateModal = () => {
     const initialPeerId =
       activePeerId || (isTsnetMode && peers.length > 0 ? peers[0].id : "");
-    setCreateTargetPeerId(initialPeerId);
+    setNewWorkspace("");setCreateTargetPeerId(initialPeerId);
     setErrorMsg("");
     setShowCreateModal(true);
     void loadCreateTargetMeta(initialPeerId);
   };
 
   const handleSelectCreatePeer = (peerId: string) => {
-    setCreateTargetPeerId(peerId);
+    setNewWorkspace(""); setCreateTargetPeerId(peerId);
     void loadCreateTargetMeta(peerId);
   };
 
   const handleCreateGroup = async () => {
-    if (!newName.trim() || createSubmitting) return;
+    if (!newName.trim() || createSubmitting || createTargetState!=="ready") return;
     const targetPeerId = isTsnetMode ? (createTargetPeerId || activePeerId) : "";
     const creatingOnOtherPeer = Boolean(isTsnetMode && targetPeerId && targetPeerId !== activePeerId);
     setCreateSubmitting(true);
     setErrorMsg("");
     try {
+      if(isTsnetMode){
+        if(!targetPeerId)throw Error("请先选择目标电脑");
+        const health=await mobileApi.health(undefined,targetPeerId);
+        if(!health?.ok||!health.scopes?.includes("chat"))throw Error("目标电脑未授权群聊协作");
+      }
       const res = await mobileApi.groupCreate(
         {
           name: newName.trim(),
@@ -554,6 +581,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
         },
         creatingOnOtherPeer ? targetPeerId : undefined
       );
+      if(!res.ok || !res.group?.group_id)throw Error("电脑未确认建群，请刷新列表");
       setShowCreateModal(false);
       setNewName("");
       if (creatingOnOtherPeer) {
@@ -608,24 +636,11 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
     }
   };
 
-  const handleSend = async (deliveryMode: "queue" | "interject" = "queue") => {
-    const txt = inputText.trim();
-    if (!connected) {
-      setErrorMsg("正在连接电脑，连上后才能发送群聊消息");
-      return;
-    }
-    if (!activeGroupId || !txt || sending) return;
-    const midRun = isRunning;
-    setSending(true);
-    if (!midRun || deliveryMode === "interject") setPendingUserMsg(txt);
-    setInputText("");
+  useEffect(()=>{setPendingUserMsg("");setSending(false);setErrorMsg("");setSavedNotice("")},[scope]);
+  const afterSend=(res:Awaited<ReturnType<typeof mobileApi.groupSendMessage>>)=>{
+    if(currentGroup.current!==activeGroupId)return;
+    const midRun=isRunning;
     setErrorMsg("");
-    try {
-      const res = await mobileApi.groupSendMessage(activeGroupId, txt, targetMemberId, deliveryMode);
-      if (!res.ok) {
-        setErrorMsg(res.error || "发送失败");
-        setInputText(txt);
-      } else {
         if (midRun) {
           if (res.delivery_mode === "interject" || res.queued_followup) {
             setSavedNotice("已插话注入，Agent 下一步优先处理");
@@ -646,15 +661,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
             }).catch(() => {});
           }
         }
-        await loadDetail(activeGroupId);
-      }
-    } catch (e: any) {
-      setErrorMsg(e?.message || "发送失败");
-      setInputText(txt);
-    } finally {
-      setSending(false);
-      setPendingUserMsg("");
-    }
+    void loadDetail(activeGroupId);
   };
 
   const handlePromoteQueued = async (qid: string) => {
@@ -691,7 +698,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
 
   const openNewScheduleModal = () => {
     setSchedTitle("");
-    setSchedPrompt("");
+    setSchedPrompt("");setAdvance(false);setSchedTarget("");setEditSchedule("");
     setSchedType("once");
     setSchedDailyTime("09:00");
     setSchedIntervalMins(180);
@@ -706,15 +713,16 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
     setSchedSaving(true);
     setErrorMsg("");
     try {
-      const res = await mobileApi.groupCreateSchedule(activeGroupId, {
+      const payload = {
+        target_member_id:advance?"":schedTarget,advance_goals:advance,
         title: schedTitle.trim() || schedPrompt.trim().slice(0, 24),
         prompt: schedPrompt.trim(),
         schedule_type: schedType,
         daily_time: schedDailyTime || "09:00",
         interval_minutes: Math.max(5, Math.min(10080, Number(schedIntervalMins) || 180)),
         ...(schedType === "once" && schedOnceAt ? { next_run_at: schedOnceAt } : {}),
-        enabled: true,
-      });
+      };
+      const res=editSchedule?await mobileApi.groupUpdateSchedule(activeGroupId,editSchedule,payload):await mobileApi.groupCreateSchedule(activeGroupId,{...payload,enabled:true});
       if (!res.ok) setErrorMsg(res.error || "保存失败");
       else {
         setShowSchedModal(false);
@@ -851,8 +859,8 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
         },
         {
           id: "gc-drawer",
-          label: "成员",
-          title: "群成员 / 分工 / 定时",
+          label: "群管理",
+          title: "群成员 / 分工 / 定时 / 设置",
           icon: <Users size={16} />,
           badge: detailMemberCount,
           active: drawerOpen,
@@ -956,7 +964,8 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 8, maxWidth: 340 }}>
             {peers.map((peer) => {
               const selectedPeer = peer.id === activePeerId;
-              const label = (peer.hostname || getPeerAddress(peer) || "电脑").replace(/^edca-desktop-/i, "");
+              const roleHint = getPeerRoleHint(peer);
+              const label = formatPeerShortName(peer);
               return (
                 <button
                   key={peer.id}
@@ -966,6 +975,9 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                 >
                   <span className={`gc-device-dot ${peer.online ? "online" : "offline"}`} />
                   <Laptop size={12} />
+                  {roleHint !== "other" && (
+                    <span className={`gc-role-tag ${roleHint}`}>{roleHint === "host" ? "主" : "副"}</span>
+                  )}
                   <span>{label}</span>
                 </button>
               );
@@ -994,6 +1006,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
         <div className="gc-list-head">
           <div>
             <div className="gc-list-title">Agent 协作群聊</div>
+            {isTsnetMode&&onSelectPeer&&<DeviceBoard peers={peers} active={activePeerId} select={onSelectPeer} current={gid=>setActiveGroupId(gid)}/>}
             <div className="gc-list-sub">
               {agents.length > 0
                 ? `电脑端就绪 ${agents.filter((a) => a.installed).length}/${agents.length} 款 CLI · ${groups.length} 个群`
@@ -1014,7 +1027,8 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
           <div className="gc-device-bar" role="tablist" aria-label="切换电脑设备">
             {peers.map((peer) => {
               const selectedPeer = peer.id === activePeerId;
-              const label = (peer.hostname || getPeerAddress(peer) || "电脑").replace(/^edca-desktop-/i, "");
+              const roleHint = getPeerRoleHint(peer);
+              const label = formatPeerShortName(peer);
               return (
                 <button
                   key={peer.id}
@@ -1027,6 +1041,9 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                 >
                   <span className={`gc-device-dot ${peer.online ? "online" : "offline"}`} />
                   <Laptop size={12} />
+                  {roleHint !== "other" && (
+                    <span className={`gc-role-tag ${roleHint}`}>{roleHint === "host" ? "主" : "副"}</span>
+                  )}
                   <span className="truncate">{label}</span>
                 </button>
               );
@@ -1054,6 +1071,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                 className={`gc-group-card ${active ? "active" : ""}`}
               >
                 <div className="gc-group-name">
+                  <span className="mc-avatar" aria-hidden="true">{Array.from(g.name.trim())[0]||"群"}</span>
                   <span>{g.name}</span>
                   {g.status === "running" && <Loader2 size={14} color="var(--accent)" className="spin" />}
                 </div>
@@ -1141,8 +1159,8 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                     {detail.group.access_mode === "read_only" ? "只读" : "读写代码"}
                   </button>
                 </div>
-                <div className="gc-chat-path">
-                  {detail.group.workspace_dir}
+                <div className="gc-chat-path" title={detail.group.workspace_dir}>
+                  {isTsnetMode?deviceName+" · ":""}{detail.members.length} 位成员 · {detail.group.access_mode==="read_only"?"只读":"可读写"} · {detail.group.workspace_dir?.split(/[\\/]/).filter(Boolean).pop()||"群聊协作"}
                 </div>
               </div>
               {isRunning && (
@@ -1171,7 +1189,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                 <div className="empty">
                   <div className="empty-icon"><MessageSquare size={22} /></div>
                   <div className="empty-title">还没有消息</div>
-                  <div className="empty-hint">拉入 Agent 成员后，直接发任务目标，主 Agent 会自动拆解并派发给子 Agent。</div>
+                  <div className="empty-hint">{detail.members.length?"发送任务或添加附件，主 Agent 将协调群成员。":"先在群管理中添加成员，再开始协作。"}</div>
                 </div>
               )}
               {detail.messages.map((msg) => {
@@ -1190,7 +1208,10 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                         <time>{(msg.created_at || "").slice(11, 19)}</time>
                       </div>
                     )}
-                    <div className="msg-bubble">{msg.content}</div>
+                    <div className="msg-bubble">{msg.sender_type==="system"?msg.content.replace(/\*\*/g,""):msg.content}
+                      {Array.isArray(msg.meta?.attachments)&&msg.meta.attachments.map((a:any,i:number)=>
+                        <div className="mc-sent" key={i}>{a.name} · {Math.max(1,Math.ceil(a.size/1024))} KiB</div>)}
+                    </div>
                     {msg.sender_type === "agent" && canMemory && (
                       <button
                         className="gc-msg-action"
@@ -1254,15 +1275,15 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
               <div className="gc-targets">
                 <button
                   className={`gc-target ${!targetMemberId ? "active" : ""}`}
-                  onClick={() => setTargetMemberId("")}
+                  onClick={() => {targets.current.delete(scope);setTargetMemberId("")}}
                 >
-                  全群（主 Agent 统筹）
+                  全群
                 </button>
-                {detail.members.map((m) => (
+                {detail.members.filter(m=>m.enabled).map((m) => (
                   <button
                     key={m.member_id}
                     className={`gc-target ${targetMemberId === m.member_id ? "active" : ""}`}
-                    onClick={() => setTargetMemberId(m.member_id)}
+                    onClick={() => {targets.current.set(scope,m.member_id);setTargetMemberId(m.member_id)}}
                   >
                     @{m.display_name}
                   </button>
@@ -1305,52 +1326,11 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                   ))}
                 </div>
               )}
-              <div className="gc-send-row">
-                <textarea
-                  className="field-textarea"
-                  rows={2}
-                  placeholder={
-                    isRunning
-                      ? "协作运行中：可排队等待自动发送，或点「插话」立即注入..."
-                      : targetMemberId
-                      ? "直接向选中的 Agent 发指令..."
-                      : "输入任务目标，主 Agent 会拆解分工..."
-                  }
-                  value={inputText}
-                  onChange={(e) => setInputText(e.target.value)}
-                />
-                {isRunning ? (
-                  <div className="gc-send-col">
-                    <button
-                      type="button"
-                      className="gc-interject"
-                      disabled={sending || !inputText.trim()}
-                      onClick={() => void handleSend("interject")}
-                    >
-                      <Zap size={11} /> 插话
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      style={{ height: 28, minHeight: 28, padding: "0 10px", fontSize: 11.5 }}
-                      disabled={sending || !inputText.trim()}
-                      onClick={() => void handleSend("queue")}
-                    >
-                      <Clock size={11} /> 排队
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    className="btn btn-primary"
-                    style={{ height: 46, minHeight: 46, width: 46, padding: 0 }}
-                    aria-label="发送"
-                    disabled={sending || !inputText.trim()}
-                    onClick={() => void handleSend("queue")}
-                  >
-                    <Send size={15} />
-                  </button>
-                )}
-              </div>
+              {detail.group.group_id===activeGroupId&&<SmartComposer key={scope} drafts={drafts.current} scope={scope} detail={detail}
+                connected={connected} target={targetMemberId} running={isRunning} onSent={afterSend}
+                onPending={(v)=>{setPendingUserMsg(v);setSending(!!v)}}
+                settings={()=>{setRightTab("settings");setDrawerOpen(!window.matchMedia("(min-width:1040px)").matches)}}
+                reload={()=>loadDetail(activeGroupId)}/>}
             </div>
           </>
         )}
@@ -1359,6 +1339,10 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
       {/* Right Pane (Persistent on Tablet >=1100px, Slide-over Drawer on Phone & Foldable) */}
       {drawerOpen && <div className="drawer-backdrop" onClick={() => setDrawerOpen(false)} />}
       <div className={`pane-right ${drawerOpen ? "drawer-open" : ""}`}>
+        <div className="mc-drawer-title">
+          <div><small>群聊管理</small><strong>{detail?.group.name || "请选择群聊"}</strong></div>
+          {drawerOpen && <button className="btn btn-ghost btn-icon" aria-label="关闭群管理" onClick={()=>setDrawerOpen(false)}><X size={19}/></button>}
+        </div>
         <div className="gc-side-head">
           <div className="segmented" role="tablist" aria-label="群聊信息">
             <button
@@ -1388,19 +1372,15 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
             >
               定时 {detail?.schedules?.length || 0}
             </button>
+            <button type="button" role="tab" aria-selected={rightTab==="settings"}
+              className={`segmented-btn ${rightTab==="settings"?"active":""}`} onClick={()=>setRightTab("settings")}>设置</button>
           </div>
-          {drawerOpen && (
-            <button className="btn btn-ghost btn-icon" aria-label="关闭" onClick={() => setDrawerOpen(false)}>
-              <X size={15} />
-            </button>
-          )}
         </div>
-
-        <div className="scroll-y gc-side-list">
+        <div className="scroll-y gc-side-list" key={rightTab+scope}>
           {rightTab === "members" ? (
             <>
               <button className="btn btn-primary btn-block" disabled={!detail || !connected} onClick={openAddMember}>
-                <UserPlus size={15} /> 拉入 Agent 聊天（选已有会话）
+                <UserPlus size={15} /> 添加群成员
               </button>
               {(detail?.members || []).map((m) => {
                 const ab = AGENT_BADGE[m.agent_type];
@@ -1423,6 +1403,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                     <div className="gc-card-line">
                       会话：{m.session_id ? `${m.session_id.slice(0, 18)}…` : "新建（首次发言自动绑定）"}
                     </div>
+                    <SessionActions detail={detail!} member={m} enabled={connected&&!isRunning} reload={()=>loadDetail(activeGroupId)}/>
                     <div className="gc-card-actions">
                       {m.role !== "lead" && (
                         <button
@@ -1449,6 +1430,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                         className="btn btn-danger btn-sm"
                         aria-label="移除成员"
                         onClick={async () => {
+                          if (!window.confirm("将 "+m.display_name+" 移出此群？")) return;
                           try {
                             await mobileApi.groupRemoveMember(activeGroupId, m.member_id);
                             await loadDetail(activeGroupId);
@@ -1477,6 +1459,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
             <>
               {(detail?.tasks || []).length === 0 && (
                 <div className="empty">
+                  <div className="empty-icon"><Users size={23}/></div>
                   <div className="empty-title">暂无分工</div>
                   <div className="empty-hint">主 Agent 派发子任务后会显示在这里</div>
                 </div>
@@ -1494,38 +1477,15 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                 </div>
               ))}
             </>
+          ) : rightTab==="settings" ? (
+            detail&&detail.group.group_id===activeGroupId&&<React.Fragment key={scope}><GroupTools detail={detail} device={deviceName} spaces={spaces} memory={canMemory} control={canControl} connected={connected} reload={async()=>{await loadDetail(activeGroupId);await loadGroups(false)}}/>
+             <WakeSettings connected={connected} detail={detail} reload={()=>loadDetail(activeGroupId)}/></React.Fragment>
           ) : (
             <>
-              {detail && (
-                <label className="gc-check">
-                  <input
-                    type="checkbox"
-                    checked={detail.group.policy?.quota_auto_wakeup !== false}
-                    onChange={async (e) => {
-                      try {
-                        await mobileApi.groupUpdatePolicy(detail.group.group_id, {
-                          quota_auto_wakeup: e.target.checked,
-                        });
-                        setSavedNotice(e.target.checked ? "已开启额度不足自动唤醒" : "已关闭自动唤醒");
-                        window.setTimeout(() => setSavedNotice(""), 2200);
-                        await loadDetail(detail.group.group_id);
-                      } catch (err: any) {
-                        setErrorMsg(err?.message || "更新失败");
-                      }
-                    }}
-                    style={{ marginTop: 2 }}
-                  />
-                  <div className="gc-check-text">
-                    <strong>额度不足自动定点唤醒</strong>
-                    <span>
-                      限流或额度耗尽时自动读取重置时间并预约单次唤醒继续工作
-                    </span>
-                  </div>
-                </label>
-              )}
               <button className="btn btn-primary btn-block" disabled={!detail} onClick={openNewScheduleModal}>
-                <Clock size={14} /> 新建定时 / 定点唤醒
+                <Clock size={14} /> 新建定时任务
               </button>
+              {!detail?.schedules?.length&&<div className="empty"><div className="empty-icon"><Clock size={23}/></div><div className="empty-title">暂无定时任务</div><div className="empty-hint">可设置单次、每天或间隔执行。额度唤醒在「设置」中管理。</div></div>}
               {(detail?.schedules || []).map((s: GroupSchedule) => {
                 const freqLabel =
                   s.schedule_type === "once"
@@ -1561,6 +1521,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                       <button
                         className="btn btn-ghost btn-sm"
                         onClick={async () => {
+                          if(!window.confirm("在"+deviceName+"立即执行此定时任务？"))return;
                           await mobileApi.groupRunScheduleNow(activeGroupId, s.schedule_id);
                           await loadDetail(activeGroupId);
                         }}
@@ -1569,8 +1530,11 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                       </button>
                       <button
                         className="btn btn-danger btn-sm"
+                        onClick={()=>{openNewScheduleModal();setEditSchedule(s.schedule_id);setSchedType(s.schedule_type);setSchedTitle(s.title);setSchedPrompt(s.prompt);setSchedDailyTime(s.daily_time);setSchedIntervalMins(s.interval_minutes);setAdvance(!!s.advance_goals);setSchedTarget(s.target_member_id||"");if(s.next_run_at)setSchedOnceAt(s.next_run_at.slice(0,16))}}>编辑</button>
+                      <button className="btn btn-danger btn-sm"
                         aria-label="删除定时"
                         onClick={async () => {
+                          if(!window.confirm("删除这项定时任务？"))return;
                           await mobileApi.groupDeleteSchedule(activeGroupId, s.schedule_id);
                           await loadDetail(activeGroupId);
                         }}
@@ -1589,10 +1553,10 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
       {/* Create Group Modal */}
       {showCreateModal && (
         <div className="modal-backdrop" onClick={() => setShowCreateModal(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <span>新建 Agent 协作群聊</span>
-              <button className="btn btn-ghost btn-icon" onClick={() => setShowCreateModal(false)}>
+              <button className="btn btn-ghost btn-icon" aria-label="关闭弹窗" onClick={() => setShowCreateModal(false)}>
                 <X size={16} />
               </button>
             </div>
@@ -1604,7 +1568,8 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                     {peers.map((peer) => {
                       const picked = (createTargetPeerId || activePeerId) === peer.id;
                       const ip = getPeerAddress(peer);
-                      const shortName = (peer.hostname || ip || "电脑").replace(/^edca-desktop-/i, "");
+                      const roleHint = getPeerRoleHint(peer);
+                      const shortName = formatPeerShortName(peer);
                       return (
                         <button
                           key={peer.id}
@@ -1616,6 +1581,9 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                             <span className={`gc-device-dot ${peer.online ? "online" : "offline"}`} />
                             <Laptop size={13} />
                             <strong className="truncate">{shortName}</strong>
+                            {roleHint !== "other" && (
+                              <span className={`gc-role-tag ${roleHint}`}>{roleHint === "host" ? "主" : "副"}</span>
+                            )}
                             {peer.id === activePeerId && <span className="gc-peer-cur">当前</span>}
                           </span>
                           {ip && <span className="gc-peer-pick-ip mono">{ip}</span>}
@@ -1637,7 +1605,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
               </label>
               <label className="field">
                 <span className="label">电脑端工作区目录</span>
-                <input className="field-input" value={newWorkspace} onChange={(e) => setNewWorkspace(e.target.value)} />
+                <input className="field-input" placeholder="留空使用目标电脑的默认目录" value={newWorkspace} onChange={(e) => setNewWorkspace(e.target.value)} />
               </label>
               {(() => {
                 const recentDirs =
@@ -1709,10 +1677,10 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
       {/* Add / Edit Member Modal */}
       {showMemberModal && (
         <div className="modal-backdrop" onClick={() => setShowMemberModal(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <span>{editingMember ? "编辑成员 / 切换模型" : "拉入 Agent 聊天"}</span>
-              <button className="btn btn-ghost btn-icon" onClick={() => setShowMemberModal(false)}>
+              <span>{editingMember ? "编辑成员与模型" : "添加群成员"}</span>
+              <button className="btn btn-ghost btn-icon" aria-label="关闭弹窗" onClick={() => setShowMemberModal(false)}>
                 <X size={16} />
               </button>
             </div>
@@ -1720,7 +1688,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
               {!editingMember && (
                 <div>
                   <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>选择 Agent 软件</div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+                  <div className="mc-option-grid">
                     {(["codex", "antigravity", "dsh"] as const).map((t) => (
                       <button
                         key={t}
@@ -1750,8 +1718,8 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                 <label className="field">
                   <span className="label">角色</span>
                   <select className="field-select" value={pickRole} onChange={(e) => setPickRole(e.target.value as any)}>
-                    <option value="lead">主 Agent（统筹分工）</option>
-                    <option value="worker">子 Agent（执行任务）</option>
+                    <option value="lead">主 Agent</option>
+                    <option value="worker">子 Agent</option>
                   </select>
                 </label>
               </div>
@@ -1818,10 +1786,10 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
       {/* Schedule / Wakeup Modal */}
       {showSchedModal && (
         <div className="modal-backdrop" onClick={() => setShowSchedModal(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <span>新建定时 / 定点唤醒</span>
-              <button className="btn btn-ghost btn-icon" onClick={() => setShowSchedModal(false)}>
+              <span>{editSchedule?"修改定时任务":"新建定时任务"}</span>
+              <button className="btn btn-ghost btn-icon" aria-label="关闭弹窗" onClick={() => setShowSchedModal(false)}>
                 <X size={16} />
               </button>
             </div>
@@ -1830,7 +1798,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                 <span className="label">名称</span>
                 <input className="field-input" placeholder="如：额度恢复后继续推进" value={schedTitle} onChange={(e) => setSchedTitle(e.target.value)} />
               </label>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+              <div className="mc-option-grid">
                 {([["once", "单次唤醒"], ["daily", "每天定时"], ["interval", "每隔时间"]] as const).map(([k, lbl]) => (
                   <button key={k} className={schedType === k ? "btn-primary" : "btn-ghost"} style={{ fontSize: 12, padding: "6px 4px" }} onClick={() => setSchedType(k)}>
                     {lbl}
@@ -1854,13 +1822,18 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                 </div>
               )}
               <label className="field">
+                <span className="label">执行方式</span>
+                <select className="field-select" value={advance?"goals":schedTarget} onChange={e=>{setAdvance(e.target.value==="goals");setSchedTarget(e.target.value==="goals"?"":e.target.value)}}>
+                  <option value="">主 Agent 分工</option><option value="goals">接力推进长期目标</option>
+                  {detail?.members.filter(m=>m.enabled).map(m=><option key={m.member_id} value={m.member_id}>{m.display_name}</option>)}
+                </select></label><label className="field">
                 <span className="label">指令内容</span>
                 <textarea className="field-textarea" rows={3} placeholder="到点自动发给群聊的指令…" value={schedPrompt} onChange={(e) => setSchedPrompt(e.target.value)} />
               </label>
             </div>
             <div className="modal-footer">
               <button className="btn btn-ghost" onClick={() => setShowSchedModal(false)}>取消</button>
-              <button className="btn btn-primary" disabled={schedSaving || !schedPrompt.trim()} onClick={() => void handleSaveSchedule()}>保存</button>
+              <button className="btn btn-primary" disabled={!connected || schedSaving || !schedPrompt.trim()} onClick={() => void handleSaveSchedule()}>保存</button>
             </div>
           </div>
         </div>

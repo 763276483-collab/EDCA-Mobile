@@ -131,6 +131,12 @@ export const UsageMobilePage: React.FC<UsageMobilePageProps> = ({
           : opts?.refresh
           ? await mobileApi.usageRefresh({ year: targetYear, source: targetSrc })
           : await mobileApi.usageReport({ year: targetYear, source: targetSrc });
+        if (!res?.ok || !Array.isArray(res.sources) || !Array.isArray(res.models) ||
+            !Array.isArray(res.daily) || !res.totals ||
+            ![res.totals.cost_usd, res.totals.cost_cny].every(Number.isFinite)) {
+          setReport(null);
+          throw new Error("电脑端统计数据不完整，请稍后刷新。");
+        }
         setReport(res);
         if (targetYear === undefined && res.year) setYear(res.year);
       } catch (e: any) {

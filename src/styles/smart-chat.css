@@ -1,0 +1,80 @@
+/* Phone composer and task controls */
+.gc-composer{padding:8px 10px calc(9px + var(--safe-bottom));gap:6px;flex:none;max-height:65%;overflow-y:auto}
+.gc-composer>*{flex-shrink:0}
+.gc-composer .gc-target{min-height:33px;font-weight:550;padding:4px 12px}
+.gc-composer .gc-targets{padding-bottom:1px}
+.gc-composer .gc-queue{max-height:100px;overflow-y:auto}
+.mc-compose,.mc-settings{background:var(--bg-paper);border:1px solid var(--border-strong);border-radius:19px;padding:7px;min-width:0}
+.mc-compose:focus-within{border-color:var(--border-accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.mc-compose textarea{display:block;width:100%;resize:none;font:inherit;font-size:15px;line-height:1.45;padding:4px 6px;outline:none;border:none;background:transparent;color:var(--ink-primary);height:53px}
+.mc-compose textarea::placeholder{color:var(--ink-secondary);font-size:13px}
+.mc-compose button,.mc-sheet button,.mc-settings button,.mc-task,.mc-error button{
+  font:inherit;font-size:13px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;
+  justify-content:center;gap:5px;background:transparent;color:var(--ink-secondary);border:none;border-radius:12px;
+  min-height:42px;min-width:40px;padding:0 10px;white-space:nowrap;transition:background .16s ease;
+}
+.mc-compose button:disabled,.mc-sheet button:disabled,.mc-settings button:disabled{opacity:.46;cursor:default}
+.mc-tools{display:flex;align-items:center;gap:3px}
+.mc-tools button{padding:0 8px;min-height:40px}
+.mc-tools button.chosen,.mc-tools button:active,.mc-choice:active,.mc-compose .mc-summary{color:var(--accent);background:var(--accent-soft)}
+.mc-compose .mc-send,.mc-settings .mc-primary,.mc-sheet .mc-primary{background:var(--accent-gradient);color:#052332;font-weight:700}
+.mc-compose .mc-send{border-radius:50px}
+.mc-compose .mc-summary{width:100%;margin-top:6px;min-height:32px;font-size:12px}
+.mc-files,.mc-progress,.mc-task,.mc-file,.mc-sheet header,.mc-sheet footer{display:flex;align-items:center;gap:8px}
+.mc-files{overflow-x:auto;padding-bottom:5px}
+.mc-file{flex:none;max-width:min(220px,88%);border-radius:13px;background:var(--bg-elevated);padding:4px 2px 4px 9px;font-size:12px;color:var(--ink-secondary)}
+.mc-file img{width:36px;height:36px;object-fit:cover;border-radius:8px}
+.mc-file>div{min-width:0}
+.mc-file b{display:block;max-width:125px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;color:var(--ink-primary)}
+.mc-file small{font-size:11px}
+.mc-progress{font-size:12px;padding:0 4px}
+.mc-progress progress{flex:1;min-width:0;accent-color:var(--accent)}
+.mc-task{width:100%;background:var(--accent-soft);color:var(--accent);text-align:left;justify-content:flex-start;min-height:40px;font-size:12px}
+.mc-task span{font-weight:500;overflow:hidden;text-overflow:ellipsis;min-width:0;color:var(--ink-secondary)}
+.mc-task b{margin-left:auto}
+.mc-sent{font-size:12px;margin-top:7px;border-top:1px solid var(--border-strong);padding-top:7px;overflow-wrap:anywhere}
+.mc-error,.mc-sheet [role="alert"]{color:var(--status-err);font-size:13px;padding:6px;overflow-wrap:anywhere}
+.mc-sheet{padding:0;position:fixed;inset:auto 0 0;margin:0 auto;background:transparent;max-width:none;width:min(100%,490px);color:var(--ink-primary);border:0;max-height:none}
+.mc-sheet::backdrop{background:rgba(1,6,16,.64);backdrop-filter:blur(6px)}
+.mc-sheet section{padding:0 18px calc(16px + var(--safe-bottom));max-height:calc(94dvh - var(--safe-top));overflow:auto;overscroll-behavior:contain;border:1px solid var(--border-strong);background:var(--bg-panel);border-radius:25px 25px 0 0;box-shadow:var(--shadow-lg);font-size:14px}
+.mc-sheet header,.mc-sheet footer{background:var(--bg-panel);position:sticky;z-index:1}
+.mc-sheet header{top:0;justify-content:space-between;font-size:18px;padding:11px 0 8px;border-bottom:1px solid var(--border-hairline);margin-bottom:12px}
+.mc-sheet header button{border-radius:50%;background:var(--bg-subtle);min-height:36px;min-width:36px;padding:0}
+.mc-sheet footer{bottom:calc(-16px - var(--safe-bottom));padding:12px 0 calc(12px + var(--safe-bottom));margin-bottom:calc(-16px - var(--safe-bottom));border-top:1px solid var(--border-hairline);margin-top:14px}
+.mc-sheet footer button{min-height:46px;padding-inline:16px}
+.mc-sheet .mc-primary{flex:1}
+.mc-sheet p,.mc-settings p{font-size:13px;line-height:1.6;margin:8px 0 14px;color:var(--ink-secondary);overflow-wrap:anywhere}
+.mc-sheet h4{font-size:15px;margin:17px 0 5px}
+.mc-sheet .mc-choice{display:flex;width:100%;justify-content:space-between;min-height:54px;border-radius:0;border-bottom:1px solid var(--border-hairline);font-size:15px;color:var(--ink-primary);padding:0 4px}
+.mc-choice svg{color:var(--accent)}
+.mc-choice:has(svg:first-child){justify-content:flex-start;gap:14px}
+.mc-sheet select,.mc-number input{width:100%;background:var(--bg-paper);padding:0 12px;height:44px;border:1px solid var(--border-strong);font-size:15px;border-radius:12px;color:var(--ink-primary);font-variant-numeric:tabular-nums;min-width:0;text-overflow:ellipsis}
+.mc-number input:focus,.mc-sheet select:focus{outline:2px solid var(--border-accent)}
+.mc-number{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:12.5px;color:var(--ink-secondary);font-weight:550}
+.mc-limits{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 10px}
+.mc-count{color:var(--accent);font-weight:650;margin:8px 0}
+.mc-settings{border-color:var(--border-hairline);padding:13px}
+.mc-settings>label,.mc-sheet section>label:not(.mc-number){display:flex;align-items:center;gap:10px;min-height:44px;font-size:14px;color:var(--ink-primary)}
+.mc-settings input[type=checkbox],.mc-sheet input[type=checkbox]{accent-color:var(--accent);width:19px;height:19px}
+.mc-settings .mc-number:last-child{grid-column:1/-1}
+.mc-settings .mc-number input{background:var(--bg-panel)}
+.mc-settings .mc-primary{width:100%;margin-top:12px}
+@media(min-width:600px){
+ .mc-sheet{inset:0;margin:auto}
+ .mc-sheet section{border-radius:24px;max-height:88dvh}
+}
+@media(max-width:430px){
+ .mc-tools button{padding:0 5px;min-width:36px;font-size:12px;gap:4px}
+ .mc-tools .mc-send{min-width:40px}
+}
+@media(max-width:375px){
+ .mc-tools{gap:0}
+ .mc-tools:has(button[aria-label="排队"]) button:is([aria-label="任务资金"],[aria-label="思考强度"]) svg{display:none}
+}
+@media(max-height:500px){
+ .gc-composer{max-height:72%}
+ .mc-compose textarea{height:33px}
+ .gc-composer .gc-targets{display:none}
+ .mc-sheet header{padding:5px 0}
+}
+

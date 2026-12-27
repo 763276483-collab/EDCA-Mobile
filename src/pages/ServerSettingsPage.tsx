@@ -1,3 +1,4 @@
+import {DesktopPanel} from "../components/DesktopPanel";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import {
@@ -26,6 +27,8 @@ import {
 } from "../api/tsnetPlugin";
 import {
   getPeerAddress,
+  getPeerRoleHint,
+  isEdcaDesktopPeer,
   isTrustedAuthUrl,
   loadTsnetPrefs,
   saveTsnetPrefs,
@@ -284,12 +287,11 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
   const peers = tsStatus?.peers || [];
 
   const [showOthers, setShowOthers] = useState(false);
-  const isDesktop = (p: TsnetPeerInfo) => /^edca-desktop(?:-|$)/i.test(p.hostname || "");
   const selected = peers.find(p => p.id && p.id === prefs.selectedPeerId);
-  const desktops = peers.filter(isDesktop);
+  const desktops = peers.filter(isEdcaDesktopPeer);
   const visible = (showOthers || !desktops.length ? [...peers] :
-    peers.filter(p => isDesktop(p) || p === selected)).sort((a,b) =>
-    Number(isDesktop(b))-Number(isDesktop(a)) || a.hostname.localeCompare(b.hostname));
+    peers.filter(p => isEdcaDesktopPeer(p) || p === selected)).sort((a,b) =>
+    Number(isEdcaDesktopPeer(b))-Number(isEdcaDesktopPeer(a)) || a.hostname.localeCompare(b.hostname));
   const ip = tsStatus?.tailscale_ips?.[0];
   const ready = !waiting && businessConnected && isNetOnline && !isMock && !!selected;
 
@@ -457,12 +459,13 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
           <div className="link-scopes">
             {["memory", "chat"].map((scope) => (
               <span className={businessScopes.includes(scope) ? "allowed" : ""} key={scope}>
-                {scope === "memory" ? "记忆库" : "群聊协作"} · {businessScopes.includes(scope) ? "已授权" : "未授权"}
+                {scope === "memory" ? "记忆库" : scope==="control"?"电脑管理":"群聊协作"} · {businessScopes.includes(scope) ? "已授权" : "未授权"}
               </span>
             ))}
           </div>
         )}
 
+        <DesktopPanel key={activePeerId+prefs.mode} connected={businessConnected} scopes={businessScopes} device={prefs.mode==="tsnet"?prefs.selectedPeerName:"当前电脑"}/>
         {/* Mode Switcher */}
         <div className="tsnet-tabs" role="tablist" aria-label="设备互联模式">
           <button
@@ -501,8 +504,8 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
                 <strong>{ip || "等待分配 IP"}</strong>
               </div>
               {ready ? <div className="link-scopes">
-                {["memory","chat"].map(scope => <span className={businessScopes.includes(scope) ? "allowed" : ""} key={scope}>
-                  {scope === "memory" ? "记忆库" : "群聊协作"} · {businessScopes.includes(scope) ? "已授权" : "未授权"}
+                {["memory","chat","control"].map(scope => <span className={businessScopes.includes(scope) ? "allowed" : ""} key={scope}>
+                  {scope === "memory" ? "记忆库" : scope==="control"?"电脑管理":"群聊协作"} · {businessScopes.includes(scope) ? "已授权" : "未授权"}
                 </span>)}
               </div> : <div className="link-tip">
                 {phase === "choose" ? "请点选下方的 EDCA 电脑。加入私网后，还需选定电脑才能读取记忆和群聊。"
@@ -586,7 +589,14 @@ export const ServerSettingsPage: React.FC<ServerSettingsPageProps> = ({
                 <span className="m-peer-main">
                   <span className="avatar avatar-sm"><Laptop size={15} /></span>
                   <span className="m-peer-text">
-                    <strong>{peer.hostname || peer.dns_name}</strong>
+                    <strong style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <span>{peer.hostname || peer.dns_name}</span>
+                      {getPeerRoleHint(peer) !== "other" && (
+                        <span className="chip" style={{ padding: "1px 6px", fontSize: 10 }}>
+                          {getPeerRoleHint(peer) === "host" ? "主设备" : "副设备"}
+                        </span>
+                      )}
+                    </strong>
                     <span className="link-tip">{getPeerAddress(peer)}</span>
                   </span>
                 </span>

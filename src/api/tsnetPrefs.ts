@@ -15,6 +15,7 @@ export interface TsnetUserPrefs {
   selectedPeerId: string;
   selectedPeerKey: string;
   selectedPeerName: string;
+  primaryPeerId?: string;
   protoPort: number;
   controlUrl: string;
   mockMode: boolean;
@@ -27,6 +28,7 @@ export const DEFAULT_TSNET_PREFS: TsnetUserPrefs = {
   selectedPeerId: "",
   selectedPeerKey: "",
   selectedPeerName: "",
+  primaryPeerId: "",
   protoPort: DEFAULT_PROTO_PORT,
   controlUrl: "",
   mockMode: false,
@@ -51,6 +53,7 @@ export function loadTsnetPrefs(): TsnetUserPrefs {
       selectedPeerId: typeof parsed.selectedPeerId === "string" ? parsed.selectedPeerId.trim() : "",
       selectedPeerKey: typeof parsed.selectedPeerKey === "string" ? parsed.selectedPeerKey.trim() : "",
       selectedPeerName: typeof parsed.selectedPeerName === "string" ? parsed.selectedPeerName.trim() : "",
+      primaryPeerId: typeof parsed.primaryPeerId === "string" ? parsed.primaryPeerId.trim() : "",
       protoPort: port,
       controlUrl: typeof parsed.controlUrl === "string" ? parsed.controlUrl.trim() : "",
       mockMode: Boolean(parsed.mockMode),
@@ -73,6 +76,7 @@ export function saveTsnetPrefs(next: TsnetUserPrefs): TsnetUserPrefs {
     selectedPeerId: (next.selectedPeerId || "").trim(),
     selectedPeerKey: (next.selectedPeerKey || "").trim(),
     selectedPeerName: (next.selectedPeerName || "").trim(),
+    primaryPeerId: (next.primaryPeerId || "").trim(),
     protoPort: safePort,
     controlUrl: (next.controlUrl || "").trim(),
     mockMode: Boolean(next.mockMode),
@@ -116,18 +120,37 @@ export function getPeerAddress(peer: TsnetPeerInfo): string {
 }
 
 export function isEdcaDesktopPeer(peer: TsnetPeerInfo): boolean {
-  return /^edca-desktop(?:-|$)/i.test(peer.hostname || "");
+  return /^(?:edca-desktop|edca-pc)(?:-|$)/i.test(peer.hostname || "");
+}
+
+export function getPeerRoleHint(peer: TsnetPeerInfo): "host" | "client" | "other" {
+  const h = (peer.hostname || "").toLowerCase();
+  if (/^edca-desktop(?:-|$)/.test(h)) return "host";
+  if (/^edca-pc(?:-|$)/.test(h)) return "client";
+  return "other";
+}
+
+export function formatPeerShortName(peer: TsnetPeerInfo): string {
+  const raw = (peer.hostname || "").trim();
+  if (!raw) return getPeerAddress(peer) || "电脑";
+  if (/^edca-desktop$/i.test(raw)) return "主设备";
+  const stripped = raw.replace(/^edca-(?:desktop|pc)-/i, "");
+  return stripped || raw;
 }
 
 export function getSelectableDesktopPeers(peers: TsnetPeerInfo[], selectedPeerId = ""): TsnetPeerInfo[] {
   const valid = (peers || []).filter((p) => Boolean(p?.id) && Boolean(getPeerAddress(p)));
-  const desktops = valid.filter(isEdcaDesktopPeer);
-  const base = desktops.length > 0
-    ? valid.filter((p) => isEdcaDesktopPeer(p) || p.id === selectedPeerId)
-    : valid;
+  // Secondary machines can have a custom hostname. Never treat an Android
+  // or iOS node as a fallback desktop solely because it is online.
+  const base = valid.filter(p=>p.id===selectedPeerId || isEdcaDesktopPeer(p) ||
+    /^(windows|linux|macos|darwin)$/i.test(p.os||""));
+  const rank = (p: TsnetPeerInfo) => {
+    const r = getPeerRoleHint(p);
+    return r === "host" ? 2 : r === "client" ? 1 : 0;
+  };
   return [...base].sort(
     (a, b) =>
-      Number(isEdcaDesktopPeer(b)) - Number(isEdcaDesktopPeer(a)) ||
+      rank(b) - rank(a) ||
       Number(Boolean(b.online)) - Number(Boolean(a.online)) ||
       (a.hostname || "").localeCompare(b.hostname || "")
   );

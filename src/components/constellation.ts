@@ -1,4 +1,5 @@
 import type { MemoryItem } from "../api/mobileClient";
+import { isFusion, fusionIds } from "../api/memoryFusion";
 
 type GraphEdge = {
   source: string; target: string; kind: "fusion" | "semantic"; weight: number;
@@ -7,28 +8,29 @@ type GraphEdge = {
 // Limit the candidate set even when thousands of notes share a tag.
 // Only connect records in the current result set, never a decorative point.
 function connections(items: MemoryItem[]) {
-  const ids = new Set(items.map(m => m.memory_id));
+  const spaces = new Map(items.map(m => [m.memory_id,m.space_id]));
   const byToken = new Map<string, string[]>();
   const edges: GraphEdge[] = [];
   const seen = new Set<string>();
   function link(source: string, target: string, kind: GraphEdge["kind"], weight: number) {
     const pair = [source, target].sort().join("\0");
-    if (source === target || !ids.has(target) || seen.has(pair)) return;
+    if (source === target || !spaces.has(target) || spaces.get(source) !== spaces.get(target) || seen.has(pair)) return;
     seen.add(pair);
     edges.push({ source, target, kind, weight });
   }
   for (const item of items) {
-    for (const id of item.fusion?.source_ids || []) link(item.memory_id, id, "fusion", 1);
+    for (const id of fusionIds(item) || []) link(item.memory_id, id, "fusion", 1);
   }
   for (const item of items) {
     const scores = new Map<string, number>();
     const tags = new Set([...(item.keywords || []), ...(item.entities || [])].map(t => t.trim().toLowerCase()).filter(Boolean));
     for (const tag of tags) {
-      const bucket = byToken.get(tag) || [];
+      const scopedTag = JSON.stringify([item.space_id,tag]);
+      const bucket = byToken.get(scopedTag) || [];
       for (const id of bucket) scores.set(id, (scores.get(id) || 0) + 1);
       if (bucket.length >= 8) bucket.shift();
       bucket.push(item.memory_id);
-      byToken.set(tag, bucket);
+      byToken.set(scopedTag, bucket);
     }
     const strongest = Array.from(scores).sort((a,b) => b[1] - a[1]).slice(0, 2);
     for (const [id, score] of strongest) link(item.memory_id, id, "semantic", Math.min(1, score * 0.35 + 0.2));
@@ -41,14 +43,14 @@ export const kinds = {
   experience: { label: "经历与经验", color: "#b397ff" },
   plan: { label: "计划与目标", color: "#ffbf69" },
   preference: { label: "长期偏好", color: "#ff8db8" },
-  fused: { label: "融合记忆", color: "#66edb5" },
+  fused: { label: "融合摘要", color: "#66edb5" },
 };
 export type Kind = keyof typeof kinds;
 export type KindFilter = Kind | "all";
 export const keys = Object.keys(kinds) as Kind[];
 
 export function getClusterKey(m: MemoryItem): Kind {
-  if (m.is_fused || m.kind === "fused" || m.fusion?.source_ids?.length) return "fused";
+  if (isFusion(m)) return "fused";
   if (m.kind === "preference" || m.category === "长期偏好" || m.category === "个人偏好") return "preference";
   if (m.kind === "experience" || ["重要经历", "项目经验"].includes(m.category || "")) return "experience";
   if (m.kind === "plan" || m.kind === "goal" || m.category === "学习目标" || m.category === "日程计划") return "plan";
@@ -56,7 +58,7 @@ export function getClusterKey(m: MemoryItem): Kind {
 }
 
 export function getKindLabel(item: MemoryItem): string {
-  if (getClusterKey(item) === "fused") return "融合记忆";
+  if (getClusterKey(item) === "fused") return "融合摘要";
   const map: Record<string, string> = {
     decision: "项目决策", fact: "事实知识", experience: "重要经历",
     preference: "长期偏好", plan: "项目约定", goal: "学习目标", hypothesis: "待验证",

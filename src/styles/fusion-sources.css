@@ -1,0 +1,89 @@
+/* Shared mobile fusion inspector. The star map always uses its own night palette. */
+.mfu {
+  --f-ink: var(--ink-primary);
+  --f-secondary: var(--ink-secondary);
+  --f-accent: var(--accent);
+  --f-line: var(--border-hairline);
+  --f-tint: var(--accent-soft);
+  --f-paper: var(--bg-paper);
+  flex: none;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--f-ink);
+  background: var(--f-paper);
+  border: 1px solid var(--f-line);
+  border-radius: 16px;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.62;
+  overflow-wrap: anywhere;
+}
+.ms-universe .mfu {
+  --f-ink: var(--ink);
+  --f-secondary: var(--soft);
+  --f-accent: var(--mint);
+  --f-line: var(--line);
+  --f-tint: #63e9da14;
+  --f-paper: #0b1525a6;
+  margin: 10px 0;
+}
+.mfu-heading, .mfu-meta, .mfu-type, .mfu-state, .mfu button {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+.mfu-heading { flex-wrap: wrap; color: var(--f-accent); padding: 13px 14px 0; }
+.mfu-heading strong { font-size: 13px; font-weight: 650; }
+.mfu-heading span { color: var(--f-secondary); font-size: 12px; }
+.mfu-summary { padding: 8px 14px 13px; font-size: 15px; font-weight: 580; white-space: pre-wrap; }
+.mfu-note, .mfu-provenance, .mfu-state {
+  color: var(--f-secondary);
+  font-size: 12px;
+  padding: 0 14px 12px;
+}
+.mfu button.mfu-disclose, .mfu button.mfu-retry {
+  color: var(--f-accent);
+  border: none;
+  background: var(--f-tint);
+  min-height: 46px;
+  padding: 10px 14px;
+  font: inherit;
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 1.5;
+  justify-content: flex-start;
+  text-align: left;
+  width: 100%;
+  touch-action: manipulation;
+}
+.mfu button:focus-visible { outline: 2px solid var(--f-accent); outline-offset: -3px; }
+.mfu button.mfu-disclose small { color: var(--f-secondary); font-weight: 450; font-size: 11.5px; }
+.mfu-disclose svg { flex: none; }
+.mfu-disclose svg:last-child { margin-left: auto; }
+.mfu-disclose[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.mfu button.mfu-retry { width: auto; min-height: 42px; border-radius: 10px; flex: none; }
+.mfu-provenance, .mfu-state { padding-top: 12px; justify-content: space-between; }
+.mfu-detail ol, .mfu-detail li { list-style: none; margin: 0; }
+.mfu-detail ol { padding: 0 14px; }
+.mfu-detail li { padding: 13px 0; border-top: 1px solid var(--f-line); }
+.mfu-meta { color: var(--f-secondary); font-size: 12px; flex-wrap: wrap; }
+.mfu-meta .mfu-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 21px;
+  height: 21px;
+  padding: 0 4px;
+  border-radius: 7px;
+  background: var(--f-tint);
+  color: var(--f-accent);
+  font-variant-numeric: tabular-nums;
+}
+.mfu .mfu-meta time { margin-left: auto; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mfu-quote { margin-top: 7px; white-space: pre-wrap; line-height: 1.7; }
+.mfu-type { color: var(--f-secondary); margin-top: 6px; font-size: 11.5px; }
+.mfu-type span { padding-left: 8px; border-left: 1px solid var(--f-line); }
+@media (max-width: 355px), (min-width: 600px) and (max-width: 880px) {
+  .mfu button.mfu-disclose { padding-inline: 10px; gap: 5px; }
+  .mfu button.mfu-disclose small { display: none; }
+}

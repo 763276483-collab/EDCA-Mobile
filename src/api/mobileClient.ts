@@ -3,6 +3,7 @@
  * Connects to your PC's EDCA Daemon via Cloud Relay or Tailscale/LAN.
  */
 
+import { readableSpaces } from "./memorySpaces";
 import { EdcaTsnet } from "./tsnetPlugin";
 import { loadTsnetPrefs } from "./tsnetPrefs";
 
@@ -10,6 +11,28 @@ export interface ServerConfig {
   baseUrl: string;       // 云端中转地址或内网地址，例如你的中转域名或 Tailscale 地址
   edcaToken: string;     // X-EDCA-Token（来自电脑端 D:\EDCA_Desktop_Data\config\ipc_secret.bin）
   gatewayBearer: string; // 可选：云服务器 Nginx/网关层的独立 Bearer 鉴权令牌
+}
+
+export interface FusionSource {
+  memory_id: string;
+  space_id: string;
+  summary: string;
+  verbatim_quote?: string;
+  source_agent?: string;
+  recorded_at?: string;
+  kind?: string;
+}
+
+export interface MemoryFusion {
+  topic?: string;
+  source_ids?: string[];
+  auto_eligible?: boolean;
+  strategy?: "merge_keep_sources" | "supersede_sources";
+  state?: "equivalent" | "complementary" | "review";
+  source_groups?: number[];
+  evidence_groups?: number;
+  // Transient detail only. Never attach these bodies to a cached MemoryItem.
+  sources?: FusionSource[];
 }
 
 export interface MemoryItem {
@@ -21,8 +44,16 @@ export interface MemoryItem {
   speaker?: string;
   kind?: string;
   is_fused?: boolean;
-  fusion?: { topic?: string; source_ids?: string[] } | null;
+  fusion?: MemoryFusion | null;
+  revision?: string;
+  confidence?: number;
   recorded_at?: string;
+  effective_at?: string;
+  valid_to?: string | null;
+  status?: string;
+  modality?: string;
+  deleted_at?: string | null;
+  supersedes_id?: string | null;
   category?: string;
   keywords?: string[];
   entities?: string[];
@@ -292,7 +323,10 @@ export interface GroupTask {
 
 export interface MemoryManifestItem {
   memory_id: string;
-  updated_at: string;
+  space_id?: string;
+  revision?: string;
+  updated_at?: string;
+  created_at?: string;
   pinned?: boolean;
 }
 
@@ -329,6 +363,17 @@ export function loadServerConfig(): ServerConfig {
   return { baseUrl: "", edcaToken: "", gatewayBearer: "" };
 }
 
+// Opaque local namespace. Credentials must never appear in IndexedDB keys.
+// Retain access to the existing cache until the user actually changes profiles.
+export function manualCacheKey(): string {
+  try {
+    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+    const url = loadServerConfig().baseUrl;
+    if (!url) return "";
+    return stored.cacheId ? "manual-v2:" + stored.cacheId : "manual:" + url;
+  } catch { return ""; }
+}
+
 export function saveServerConfig(cfg: ServerConfig): ServerConfig {
   const clean: ServerConfig = {
     baseUrl: (cfg.baseUrl || "").trim().replace(/\/+$/, ""),
@@ -336,7 +381,15 @@ export function saveServerConfig(cfg: ServerConfig): ServerConfig {
     gatewayBearer: (cfg.gatewayBearer || "").trim(),
   };
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
+    const changed = JSON.stringify(clean) !== JSON.stringify(loadServerConfig());
+    let cacheId: string | undefined;
+    if (changed) {
+      cacheId = Array.from(crypto.getRandomValues(new Uint32Array(4)), v => v.toString(16).padStart(8, "0")).join("");
+    } else {
+      cacheId = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}").cacheId;
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...clean, cacheId }));
+    if (changed) window.dispatchEvent(new Event("edca-profile-changed"));
   } catch {
     // ignore
   }
@@ -351,6 +404,8 @@ export async function req<T = any>(
   peerIdOverride?: string,
   signal?: AbortSignal
 ): Promise<T> {
+  const cancelled = () => { if (signal?.aborted) throw new DOMException("操作已取消", "AbortError"); };
+  cancelled();
   const prefs = loadTsnetPrefs();
   if (peerIdOverride && (prefs.mode !== "tsnet" || overrideConfig)) throw Error("切换电脑后请重新选择目标");
   if (!overrideConfig && prefs.mode === "tsnet") {
@@ -358,6 +413,9 @@ export async function req<T = any>(
     const peerId = (peerIdOverride || prefs.selectedPeerId || "").trim();
     if (!peerId) throw new Error("请在「设备互联」重新选择电脑");
     const reply = await EdcaTsnet.business({ peerId, payload: JSON.stringify({method, path, body}) });
+    // A native bridge operation may already have completed when the user
+    // leaves a detail. Discard its response before parsing or exposing it.
+    cancelled();
     const result = "responseJson" in reply ? JSON.parse(reply.responseJson) : reply;
     const current = loadTsnetPrefs();
     if (current.mode !== "tsnet" || current.mockMode || current.selectedPeerId !== prefs.selectedPeerId)
@@ -385,7 +443,12 @@ export async function req<T = any>(
   if (!cfg.baseUrl) {
     throw new Error("请先在「设备互联」页面填写中转服务器地址");
   }
-  const url = `${cfg.baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
+  // Manual/QR traffic must receive the same filtered export as a native
+  // device link. Keep private, demo and internal delivery data on the host.
+  const scopeKey = !overrideConfig ? manualCacheKey() : "";
+  const target = !overrideConfig && /^\/api\/(?:spaces|memories)(?:$|[/?])/.test(path)
+    ? path + (path.includes("?") ? "&" : "?") + "_linked_memory=1" : path;
+  const url = cfg.baseUrl + (target.startsWith("/") ? target : "/" + target);
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
@@ -404,7 +467,9 @@ export async function req<T = any>(
   });
 
   const text = await resp.text();
-  if (!overrideConfig && (loadTsnetPrefs().mode!=="manual" || JSON.stringify(cfg)!==JSON.stringify(loadServerConfig())))
+  cancelled();
+  if (!overrideConfig && (loadTsnetPrefs().mode !== "manual" || scopeKey !== manualCacheKey() ||
+      JSON.stringify(cfg) !== JSON.stringify(loadServerConfig())))
     throw Error("连接已切换，请在原电脑核对结果");
   let data: any = {};
   try {
@@ -422,15 +487,17 @@ export async function req<T = any>(
 
 export const mobileApi = {
   health: (cfg?: ServerConfig, peerId?: string) => req<any>("GET", "/api/health", undefined, cfg, peerId),
-  spaces: (peerId?: string) =>
-    req<{ spaces: Array<{ space_id: string; name: string }> }>("GET", "/api/spaces", undefined, undefined, peerId),
+  spaces: async (peerId?: string) => {
+    const result = await req<{ spaces: unknown }>("GET", "/api/spaces", undefined, undefined, peerId);
+    return { spaces: readableSpaces(result?.spaces) };
+  },
 
   // Memories
-  memoriesManifest: () =>
-    req<{ items: MemoryManifestItem[]; total?: number }>("GET", "/api/memories/manifest"),
-  memoriesBatch: (ids: string[]) =>
-    req<{ memories: MemoryItem[] }>("POST", "/api/memories/batch", { ids }),
-  listMemories: (params: { space?: string; tab?: string; q?: string }) => {
+  memoriesManifest: (signal?: AbortSignal) =>
+    req<{ items: MemoryManifestItem[]; total?: number }>("GET", "/api/memories/manifest", undefined, undefined, undefined, signal),
+  memoriesBatch: (ids: string[], signal?: AbortSignal) =>
+    req<{ memories: MemoryItem[] }>("POST", "/api/memories/batch", { ids }, undefined, undefined, signal),
+  listMemories: (params: { space?: string; tab?: string; q?: string }, signal?: AbortSignal) => {
     const sp = new URLSearchParams();
     if (params.space && params.space !== "all") sp.set("space", params.space);
     if (params.tab && params.tab !== "all") sp.set("tab", params.tab);
@@ -438,7 +505,7 @@ export const mobileApi = {
     const qs = sp.toString();
     return req<{ memories: MemoryItem[]; retrieval_mode?: string }>(
       "GET",
-      `/api/memories${qs ? `?${qs}` : ""}`
+      `/api/memories${qs ? `?${qs}` : ""}`, undefined, undefined, undefined, signal
     );
   },
   createMemory: (payload: {
@@ -450,10 +517,13 @@ export const mobileApi = {
     keywords?: string[];
     pinned?: boolean;
   }) => req<{ memory: MemoryItem }>("POST", "/api/memories", payload),
-  updateMemoryMeta: (memoryId: string, patch: { pinned?: boolean; summary?: string; category?: string }) =>
+  pinMemory: (memoryId: string, pinned: boolean) =>
+    req<{ memory: MemoryItem }>("POST", `/api/memories/${encodeURIComponent(memoryId)}/pin`, { pinned }),
+  updateMemoryMeta: (memoryId: string, patch: { summary?: string; category?: string }) =>
     req<{ memory: MemoryItem }>("PATCH", `/api/memories/${encodeURIComponent(memoryId)}/metadata`, patch),
   deleteMemory: (memoryId: string) =>
-    req<{ ok?: boolean }>("DELETE", `/api/memories/${encodeURIComponent(memoryId)}`),
+    req<{ deleted?: boolean; ok?: boolean }>("DELETE",
+      `/api/memories/${encodeURIComponent(memoryId)}?mode=memory_only`, { mode: "memory_only" }),
 
   // Multi-Agent Group Chat
   groupAgents: (refresh = false) =>

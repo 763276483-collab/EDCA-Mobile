@@ -5,6 +5,8 @@
  */
 
 import type { GroupDetail, GroupSummary, MemoryItem } from "./mobileClient";
+import { readableSpaces, sameSpaces, type MemorySpace } from "./memorySpaces";
+import { readableMemories } from "./memorySync";
 
 const DB_NAME = "edca_mobile_cache_v1";
 const STORE_NAME = "kv";
@@ -69,18 +71,10 @@ async function idbDeletePrefix(prefix: string): Promise<void> {
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(STORE_NAME, "readwrite");
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.openCursor();
-      req.onsuccess = () => {
-        const cursor = req.result;
-        if (!cursor) return;
-        if (typeof cursor.key === "string" && cursor.key.startsWith(prefix)) {
-          cursor.delete();
-        }
-        cursor.continue();
-      };
+      // Delete by key range without materializing other desktops' snapshots.
+      tx.objectStore(STORE_NAME).delete(IDBKeyRange.bound(prefix, prefix + "\uffff"));
       tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
+      tx.onabort = tx.onerror = () => resolve();
     } catch {
       resolve();
     }
@@ -92,33 +86,90 @@ export interface CachedPayload<T> {
   syncedAt: number;
 }
 
-export async function loadCachedSpaces(
-  scopeKey: string
-): Promise<Array<{ space_id: string; name: string }> | null> {
-  if (!scopeKey) return null;
-  const hit = await idbGet<CachedPayload<Array<{ space_id: string; name: string }>>>(
-    `mem:${scopeKey}:spaces`
-  );
-  return Array.isArray(hit?.data) ? hit.data : null;
+interface SpaceSnapshot extends CachedPayload<MemorySpace[]> {
+  projected?: boolean;
 }
 
-export async function saveCachedSpaces(
-  scopeKey: string,
-  spaces: Array<{ space_id: string; name: string }>
+// Scope changes and snapshot writes must observe one another. An old batch
+// that finishes just after a revocation may only persist still-authorized rows.
+// The one-time migration also strips bodies and excluded spaces from older
+// installations without waiting for their first online sync.
+async function updateMemoryCache(scopeKey: string, change:
+  { spaces: MemorySpace[] } | { snapshot: MemorySnapshot } | { migrate: true }
 ): Promise<void> {
   if (!scopeKey) return;
-  await idbSet(`mem:${scopeKey}:spaces`, { data: spaces, syncedAt: Date.now() });
+  const db = await openDB();
+  if (!db) return;
+  const prefix = "mem:" + scopeKey + ":";
+  const success = await new Promise<boolean>(resolve => {
+    try {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.oncomplete = () => resolve(true);
+      tx.onabort = () => resolve(false);
+      const store = tx.objectStore(STORE_NAME);
+      const previous = store.get(prefix + "spaces");
+      previous.onsuccess = () => {
+        const cached: SpaceSnapshot | undefined = previous.result;
+        const old = readableSpaces(cached?.data);
+        const spaces = "spaces" in change ? readableSpaces(change.spaces) : old;
+        const allowed = new Set(spaces.map(s => s.space_id));
+        if ("snapshot" in change) {
+          // A revoked or signed-out profile no longer has a grant. A late
+          // batch must not recreate one merely because the metadata is gone.
+          if (!cached) return;
+          const data = readableMemories(change.snapshot.data, allowed);
+          store.put({ ...change.snapshot, data }, prefix + "items");
+          return;
+        }
+        if ("migrate" in change && (!cached || cached.projected)) return;
+        if (cached?.projected && JSON.stringify(old) === JSON.stringify(spaces)) return;
+        store.put({ data: spaces, syncedAt: Date.now(), projected: true }, prefix + "spaces");
+        if (cached?.projected && sameSpaces(old, allowed)) return; // rename only
+        const request = store.get(prefix + "items");
+        request.onsuccess = () => {
+          const snapshot: MemorySnapshot | undefined = request.result;
+          if (!snapshot) return;
+          try {
+            const data = readableMemories(snapshot.data, allowed);
+            store.put({ data, syncedAt: snapshot.syncedAt, fullAt: snapshot.fullAt }, prefix + "items");
+          } catch { store.delete(prefix + "items"); }
+        };
+      };
+    } catch { resolve(false); }
+  });
+  // Never keep a known-stale previous snapshot if storage quota is exhausted.
+  if (!success) await idbDeletePrefix(prefix);
+}
+
+export async function loadCachedSpaces(scopeKey: string): Promise<MemorySpace[] | null> {
+  if (!scopeKey) return null;
+  const hit = await idbGet<SpaceSnapshot>("mem:" + scopeKey + ":spaces");
+  if (!hit) return null;
+  if (!hit.projected) await updateMemoryCache(scopeKey, { migrate: true });
+  return readableSpaces(hit.data);
+}
+
+export async function saveCachedSpaces(scopeKey: string, spaces: MemorySpace[]): Promise<void> {
+  await updateMemoryCache(scopeKey, { spaces });
+}
+
+export interface MemorySnapshot extends CachedPayload<MemoryItem[]> {
+  fullAt?: number;
+}
+
+export async function loadCachedMemorySnapshot(scopeKey: string): Promise<MemorySnapshot | null> {
+  if (!scopeKey) return null;
+  const hit = await idbGet<MemorySnapshot>(`mem:${scopeKey}:items`);
+  return hit && Array.isArray(hit.data) ? hit : null;
 }
 
 export async function loadCachedMemories(scopeKey: string): Promise<MemoryItem[] | null> {
-  if (!scopeKey) return null;
-  const hit = await idbGet<CachedPayload<MemoryItem[]>>(`mem:${scopeKey}:items`);
-  return Array.isArray(hit?.data) ? hit.data : null;
+  return (await loadCachedMemorySnapshot(scopeKey))?.data ?? null;
 }
 
-export async function saveCachedMemories(scopeKey: string, items: MemoryItem[]): Promise<void> {
+export async function saveCachedMemories(scopeKey: string, items: MemoryItem[], fullAt = 0): Promise<void> {
   if (!scopeKey) return;
-  await idbSet(`mem:${scopeKey}:items`, { data: items, syncedAt: Date.now() });
+  await updateMemoryCache(scopeKey, { snapshot: { data: items, syncedAt: Date.now(), fullAt } });
 }
 
 export async function loadCachedGroups(scopeKey: string): Promise<GroupSummary[] | null> {
@@ -148,6 +199,12 @@ export async function saveCachedGroupDetail(
 ): Promise<void> {
   if (!scopeKey || !groupId) return;
   await idbSet(`chat:${scopeKey}:detail:${groupId}`, { data: detail, syncedAt: Date.now() });
+}
+
+// Logout invalidates read-only snapshots for this private-network account.
+// Manual/QR profiles live in separate namespaces.
+export function clearSignedOutMemory(): Promise<void> {
+  return idbDeletePrefix("mem:tsnet:");
 }
 
 export async function clearScopeCache(

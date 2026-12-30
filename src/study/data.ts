@@ -1,4 +1,5 @@
 export type Mark = {
+  label?: string;
   id: string;
   page: number;
   start: number;
@@ -6,7 +7,19 @@ export type Mark = {
   body: string;
   color: "gold" | "mint" | "pink";
 };
+export type QA = {
+  id: string;
+  q: string;
+  a: string;
+  anchor?: Mark;
+  error?: string;
+  pending?: boolean;
+  started: number;
+  peer: string;
+};
 export type Book = {
+  chatOnly?: boolean;
+  qa?: QA[];
   id: string;
   name: string;
   text: string;
@@ -18,7 +31,13 @@ export type Book = {
   time: number;
   marks: Mark[];
 };
-export const uid = () => crypto.randomUUID();
+export const uid = () =>
+  crypto.randomUUID?.() ||
+  Array.from(
+    crypto.getRandomValues(new Uint8Array(16)),
+    (v, i) =>
+      ([4, 6, 8, 10].includes(i) ? "-" : "") + v.toString(16).padStart(2, "0"),
+  ).join("");
 const ready = new Promise<IDBDatabase>((ok, no) => {
   const req = indexedDB.open("edca-phone-reading", 1);
   req.onupgradeneeded = () => {

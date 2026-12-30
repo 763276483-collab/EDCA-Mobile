@@ -3,19 +3,21 @@ import { LayoutGrid, BarChart3, Cloud, Moon, Sparkles, Sun, Users } from "lucide
 import { App as CapApp } from "@capacitor/app";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import { Capacitor } from "@capacitor/core";
-import { loadServerConfig, mobileApi } from "./api/mobileClient";
-import { clearScopeCache, loadCachedSpaces, saveCachedSpaces } from "./api/localCache";
+import { loadServerConfig, manualCacheKey, mobileApi } from "./api/mobileClient";
+import { clearScopeCache, clearSignedOutMemory, loadCachedSpaces, saveCachedSpaces } from "./api/localCache";
+import { isMemoryDenied } from "./api/memorySync";
+import { sameSpaces, type MemorySpace } from "./api/memorySpaces";
 import { type LinkPhase, phaseHint } from "./api/linkPhase";
 import type { RailAction } from "./api/railActions";
 import { EdcaTsnet, type TsnetPeerInfo } from "./api/tsnetPlugin";
 import { getPeerAddress, getSelectableDesktopPeers, loadTsnetPrefs, saveTsnetPrefs } from "./api/tsnetPrefs";
-import { MemoriesPage } from "./pages/MemoriesPage";
 import type {Draft} from "./components/SmartChat";
 import { GroupChatMobilePage } from "./pages/GroupChatMobilePage";
-import { UsageMobilePage } from "./pages/UsageMobilePage";
 import { ServerSettingsPage } from "./pages/ServerSettingsPage";
 
 const MobileTools=React.lazy(()=>import("./study/MobileTools"));
+const MemoriesPage = React.lazy(() => import("./pages/MemoriesPage").then(m => ({default:m.MemoriesPage})));
+const UsageMobilePage = React.lazy(() => import("./pages/UsageMobilePage").then(m => ({default:m.UsageMobilePage})));
 type NavKey = "tools" | "memories" | "groups" | "usage" | "connect";
 
 function computeCacheKey(): string {
@@ -23,8 +25,7 @@ function computeCacheKey(): string {
   if (prefs.mode === "tsnet") {
     return !prefs.mockMode && prefs.selectedPeerId ? `tsnet:${prefs.selectedPeerId}` : "";
   }
-  const cfg = loadServerConfig();
-  return cfg.baseUrl ? `manual:${cfg.baseUrl}` : "";
+  return manualCacheKey();
 }
 
 function getInitialNav(): NavKey {
@@ -37,6 +38,12 @@ function getInitialNav(): NavKey {
 
 export const App: React.FC = () => {
   const [nav, setNav] = useState<NavKey>(getInitialNav);
+  const [seenMemories, setSeenMemories] = useState(false);
+  const [seenUsage, setSeenUsage] = useState(false);
+  useEffect(() => {
+    if (nav === "memories") setSeenMemories(true);
+    if (nav === "usage") setSeenUsage(true);
+  }, [nav]);
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     try {
       return localStorage.getItem("edca_mobile_theme") === "light" ? "light" : "dark";
@@ -60,10 +67,23 @@ export const App: React.FC = () => {
   const [connectionVersion, setConnectionVersion] = useState(0);
   const [waitingForGrant, setWaitingForGrant] = useState(false);
   const [authResolved, setAuthResolved] = useState(false);
+  // A rejected computer must not suspend another computer's offline reader.
+  const [deniedProfiles, setDeniedProfiles] = useState<ReadonlySet<string>>(() => new Set());
+  const memoryDenied = deniedProfiles.has(cacheKey);
+  const markMemoryDenied = useCallback((key: string, denied: boolean) => {
+    if (!key) return;
+    setDeniedProfiles(previous => {
+      if (previous.has(key) === denied) return previous;
+      const next = new Set(previous);
+      if (denied) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+  const [manualDenied, setManualDenied] = useState(false);
+  const spacesVersion = useRef(0);
   const [connectError, setConnectError] = useState("正在检查电脑连接…");
-  const [spaces, setSpaces] = useState<Array<{ space_id: string; name: string }>>([
-    { space_id: "personal", name: "个人生活" },
-  ]);
+  const [spaces, setSpaces] = useState<MemorySpace[] | null>(null);
   const draftsByPeer=useRef(new Map<string,Map<string,Draft>>());
   const chatDrafts=useMemo(()=>{
     const all=draftsByPeer.current;
@@ -79,6 +99,8 @@ export const App: React.FC = () => {
     return ()=>window.removeEventListener("edca-memory-changed",changed);
   },[]);
   const [openAddTrigger, setOpenAddTrigger] = useState(0);
+  const consumeQuickAdd = useCallback(() => setOpenAddTrigger(0), []);
+  useEffect(() => { setOpenAddTrigger(0); }, [cacheKey]);
   const [backToast, setBackToast] = useState("");
   const [railActionsMap, setRailActionsMap] = useState<Record<NavKey, RailAction[]>>({
     memories: [],
@@ -143,8 +165,6 @@ export const App: React.FC = () => {
     switchNav("memories");
     setOpenAddTrigger((n) => n + 1);
   }, [switchNav]);
-  const connectedRef = useRef(false);
-  connectedRef.current = connected && (scopes.includes("memory") || scopes.includes("chat"));
   const phaseRef = useRef<LinkPhase>("checking");
   const [phase, setPhase] = useState<LinkPhase>("checking");
   const [checking, setChecking] = useState(false);
@@ -167,6 +187,62 @@ export const App: React.FC = () => {
     }
   }, [theme]);
 
+  const denyMemoryProfile = useCallback((key: string) => {
+    if (!key || key !== computeCacheKey()) return;
+    // A denial supersedes a previously started health probe.
+    ++probeSeqRef.current;
+    probing.current = false;
+    setChecking(false);
+    ++spacesVersion.current;
+    markMemoryDenied(key, true);
+    setSpaces([]);
+    setConnectError("记忆访问已暂停，请在电脑端核对授权");
+  }, [markMemoryDenied]);
+  const onMemoryDenied = useCallback(() => denyMemoryProfile(cacheKey), [cacheKey, denyMemoryProfile]);
+
+  const spaceRequest = useRef(0);
+  const refreshSpaces = useCallback(async (key: string, seq: number, memory: boolean) => {
+    const request = ++spaceRequest.current;
+    const valid = () => seq === probeSeqRef.current && request === spaceRequest.current && key === computeCacheKey();
+    try {
+      const result = await mobileApi.spaces();
+      if (!valid()) return null;
+      ++spacesVersion.current;
+      setSpaces(result.spaces); // An empty response revokes every previous grant.
+      if (key && memory) {
+        await saveCachedSpaces(key, result.spaces);
+        if (valid()) markMemoryDenied(key, false);
+      }
+      return valid() ? result.spaces : null;
+    } catch (error) {
+      if (!valid()) return null;
+      if (memory && isMemoryDenied(error)) {
+        denyMemoryProfile(key);
+        if (key) await clearScopeCache(key, "memory");
+        return null;
+      }
+      // Keep explicit empty grants, even across a desktop downgrade.
+      if ((error as { status?: number })?.status === 404) {
+        const cached = await loadCachedSpaces(key);
+        if (!valid()) return null;
+        const fallback = cached ?? [{ space_id: "personal", name: "个人生活" }];
+        ++spacesVersion.current;
+        setSpaces(fallback);
+        if (key && memory && !cached) await saveCachedSpaces(key, fallback);
+        if (memory && valid()) markMemoryDenied(key, false);
+        return valid() ? fallback : null;
+      }
+      // A transient link failure must not expand the previous grant.
+      return undefined;
+    }
+  }, [denyMemoryProfile, markMemoryDenied]);
+
+  const checkMemorySpaces = useCallback(async (allowed: ReadonlySet<string>) => {
+    if (!cacheKey || cacheKey !== computeCacheKey()) return false;
+    const next = await refreshSpaces(cacheKey, probeSeqRef.current, true);
+    return next === undefined || (next !== null && sameSpaces(next, allowed));
+  }, [cacheKey, refreshSpaces]);
+
   const probeConnection = useCallback(async (forceReset = false) => {
     if (probing.current && !forceReset) return;
     probing.current = true;
@@ -186,7 +262,7 @@ export const App: React.FC = () => {
         setAuthResolved(false);
         setActivePeerId(prefs.selectedPeerId);
         setConnectionVersion((v) => v + 1);
-        setSpaces([{ space_id: "personal", name: "个人生活" }]);
+        setSpaces(null);
       }
       if (prefs.mockMode) {
         setConnected(false);
@@ -221,6 +297,8 @@ export const App: React.FC = () => {
         const nextScopes = Array.isArray(res?.scopes) ? res.scopes.filter((s: unknown) => typeof s === "string") : [];
         const ok = Boolean(res?.ok) && nextScopes.length > 0;
         const isWaiting = res?.waitingForGrant === true;
+        if (isWaiting || !nextScopes.includes("memory")) markMemoryDenied(nextCacheKey, true);
+        setManualDenied(false);
         const devRole = res?.device_role === "client" ? "client" : res?.device_role === "host" ? "host" : "";
         transientMissRef.current = 0;
         setWaitingForGrant(isWaiting);
@@ -239,6 +317,8 @@ export const App: React.FC = () => {
         setConnectError(ok ? "" : "电脑端尚未授权这台手机访问记忆库或群聊。");
         if (nextCacheKey) {
           if (isWaiting || !nextScopes.includes("memory")) {
+            ++spacesVersion.current;
+            setSpaces(null);
             void clearScopeCache(nextCacheKey, "memory");
           }
           if (isWaiting || !nextScopes.includes("chat")) {
@@ -246,19 +326,19 @@ export const App: React.FC = () => {
             void clearScopeCache(nextCacheKey, "chat");
           }
         }
-        if ((nextScopes.includes("memory") || nextScopes.includes("chat")) && (!connectedRef.current || peerChanged || forceReset)) {
-          try {
-            const sp = await mobileApi.spaces();
-            if (seq === probeSeqRef.current && sp.spaces && sp.spaces.length > 0) {
-              setSpaces(sp.spaces);
-              if (nextCacheKey) void saveCachedSpaces(nextCacheKey, sp.spaces);
-            }
-          } catch {
-            // optional
-          }
+        if (!isWaiting && (nextScopes.includes("memory") || nextScopes.includes("chat"))) {
+          await refreshSpaces(nextCacheKey, seq, nextScopes.includes("memory"));
         }
       } catch (e: any) {
         if (seq !== probeSeqRef.current) return;
+        if (e?.status === 401 || e?.status === 403) {
+          ++spacesVersion.current;
+          markMemoryDenied(nextCacheKey, true);
+          setAuthResolved(true);
+          setSpaces(null);
+          draftsByPeer.current.get(nextCacheKey)?.clear();
+          if (nextCacheKey) void clearScopeCache(nextCacheKey, "all");
+        }
         const transient = ["desktop_unreachable", "link_unavailable", "peer_unavailable"].includes(e?.code);
         if (transient && isOnlineRef.current && transientMissRef.current < 1) {
           transientMissRef.current += 1;
@@ -284,7 +364,7 @@ export const App: React.FC = () => {
                   try {
                     const altRes = await mobileApi.health(undefined, alt.id);
                     const altScopes = Array.isArray(altRes?.scopes) ? altRes.scopes : [];
-                    if (altRes?.ok && altScopes.length > 0) {
+                    if (altRes?.ok && altScopes.includes("memory")) {
                       const cur = loadTsnetPrefs();
                       if (navRef.current!=="memories" || seq!==probeSeqRef.current || cur.mode !== "tsnet" || cur.selectedPeerId !== prefs.selectedPeerId) return;
                       const addr = getPeerAddress(alt);
@@ -296,6 +376,10 @@ export const App: React.FC = () => {
                         selectedPeerName: alt.hostname || addr,
                       });
                       setAutoFailedOverFrom(cur.primaryPeerId || cur.selectedPeerId);
+                      ++spacesVersion.current;
+                      setSpaces(null);
+                      setAuthResolved(true);
+                      setScopes(altScopes);
                       setActivePeerId(alt.id);
                       setCacheKey(`tsnet:${alt.id}`);
                       setConnectionVersion((v) => v + 1);
@@ -321,7 +405,7 @@ export const App: React.FC = () => {
     // Legacy manual / QR mode
     if (forceReset) {
       setConnectionVersion((v) => v + 1);
-      setSpaces([{ space_id: "personal", name: "个人生活" }]);
+      setSpaces(null);
     }
     const cfg = loadServerConfig();
     if (!cfg.baseUrl) {
@@ -333,23 +417,37 @@ export const App: React.FC = () => {
     try {
       const manualHealth=await mobileApi.health(cfg);
       if (seq !== probeSeqRef.current) return;
+      if (manualHealth?.ok !== true) throw Error("电脑端未返回有效的连接状态");
+      const manualScopes: string[] = Array.isArray(manualHealth?.scopes)
+        ? manualHealth.scopes
+        : (manualHealth?.mobile_control_version>=2?["memory","chat","control"]:["memory","chat"]);
+      setManualDenied(false);
+      if (!manualScopes.includes("memory")) markMemoryDenied(nextCacheKey, true);
+      if (!manualScopes.includes("memory")) {
+        ++spacesVersion.current;
+        setSpaces(null);
+        if (nextCacheKey) void clearScopeCache(nextCacheKey, "memory");
+      }
+      if (!manualScopes.includes("chat") && nextCacheKey) void clearScopeCache(nextCacheKey, "chat");
       setAuthResolved(true);
       setConnected(true);
-      setScopes(manualHealth?.scopes || (manualHealth?.mobile_control_version>=2?["memory","chat","control"]:["memory","chat"]));
+      setScopes(manualScopes);
       setConnectError("");
-      try {
-        const sp = await mobileApi.spaces();
-        if (seq === probeSeqRef.current && sp.spaces && sp.spaces.length > 0) {
-          setSpaces(sp.spaces);
-          if (nextCacheKey) void saveCachedSpaces(nextCacheKey, sp.spaces);
-        }
-      } catch {
-        // optional
+      if (manualScopes.includes("memory") || manualScopes.includes("chat")) {
+        await refreshSpaces(nextCacheKey, seq, manualScopes.includes("memory"));
       }
     } catch (e: any) {
       if (seq !== probeSeqRef.current) return;
       setConnected(false);
       setScopes([]);
+      if (e?.status === 401 || e?.status === 403) {
+        ++spacesVersion.current;
+        setSpaces(null);
+        setManualDenied(true);
+        markMemoryDenied(nextCacheKey, true);
+        draftsByPeer.current.get(nextCacheKey)?.clear();
+        if (nextCacheKey) void clearScopeCache(nextCacheKey, "all");
+      }
       setConnectError(e?.message || "无法访问电脑端地址");
     }
     } finally {
@@ -358,7 +456,7 @@ export const App: React.FC = () => {
         setChecking(false);
       }
     }
-  }, [activePeerId, phase]);
+  }, [activePeerId, phase, refreshSpaces, markMemoryDenied]);
 
   const onPhase = useCallback((next: LinkPhase) => {
     if (phaseRef.current === next) return;
@@ -370,19 +468,48 @@ export const App: React.FC = () => {
     setWaitingForGrant(false);
     setConnectError(phaseHint[next]);
     setPhase(next);
+    if (next === "needs_login") {
+      // Sign-out is distinct from stopping the private network or losing
+      // connectivity. A different account may later select the same peer ID.
+      ++spacesVersion.current;
+      setSpaces(null);
+      markMemoryDenied(computeCacheKey(), true);
+      void clearSignedOutMemory();
+    }
     if (next !== "ready") {
       setConnected(false);
       setScopes([]);
     }
-  }, []);
+  }, [markMemoryDenied]);
 
   useEffect(() => {
     void probeConnection(false);
   }, [probeConnection]);
 
+  // Invalidate old screen state immediately on saving a different manual
+  // endpoint or credential, before the new health check finishes.
+  useEffect(() => {
+    const changed = () => {
+      if (loadTsnetPrefs().mode !== "manual") return;
+      ++probeSeqRef.current;
+      ++spacesVersion.current;
+      probing.current = false;
+      setConnected(false);
+      setScopes([]);
+      setAuthResolved(false);
+      setWaitingForGrant(false);
+      setManualDenied(false);
+      setCacheKey(computeCacheKey());
+      setSpaces(null);
+      setConnectionVersion(v => v+1);
+    };
+    window.addEventListener("edca-profile-changed", changed);
+    return () => window.removeEventListener("edca-profile-changed", changed);
+  }, []);
+
   useEffect(() => {
     const resume = () => {
-      if (!document.hidden && loadTsnetPrefs().mode === "tsnet") void probeConnection();
+      if (!document.hidden) void probeConnection();
     };
     document.addEventListener("visibilitychange", resume);
     return () => document.removeEventListener("visibilitychange", resume);
@@ -394,7 +521,8 @@ export const App: React.FC = () => {
     const timer = window.setInterval(() => {
       if (document.hidden) return;
       const prefs = loadTsnetPrefs();
-      if (prefs.mode === "tsnet" && !prefs.mockMode && prefs.selectedPeerId) {
+      if ((prefs.mode === "tsnet" && !prefs.mockMode && prefs.selectedPeerId) ||
+          (prefs.mode === "manual" && navRef.current === "memories" && loadServerConfig().baseUrl)) {
         void probeConnection(false);
       }
     }, interval);
@@ -469,15 +597,16 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!cacheKey) return;
     let cancelled = false;
+    const version = spacesVersion.current;
     void loadCachedSpaces(cacheKey).then((cached) => {
-      if (!cancelled && cached && cached.length > 0) {
+      if (!cancelled && version === spacesVersion.current && cached) {
         setSpaces(cached);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [cacheKey]);
+  }, [cacheKey, connectionVersion]);
 
   const desktopPeers = useMemo(
     () => getSelectableDesktopPeers(peers, activePeerId),
@@ -515,7 +644,7 @@ export const App: React.FC = () => {
       setActivePeerId(peer.id);
       setCacheKey(`tsnet:${peer.id}`);
       setConnectionVersion((v) => v + 1);
-      setSpaces([{ space_id: "personal", name: "个人生活" }]);
+      setSpaces(null);
       void probeConnection(true);
     },
     [probeConnection]
@@ -527,12 +656,13 @@ export const App: React.FC = () => {
     return p || null;
   }, [autoFailedOverFrom, activePeerId, desktopPeers]);
 
-  const canMemory = connected && scopes.includes("memory");
-  const canChat = connected && scopes.includes("chat");
   const isTsnetMode = transportMode === "tsnet";
-  const memoryRevoked = isTsnetMode && (waitingForGrant || (authResolved && !scopes.includes("memory")));
-  const chatRevoked = isTsnetMode && (waitingForGrant || (authResolved && !scopes.includes("chat")));
-
+  const signedOut = isTsnetMode && phase === "needs_login";
+  const memoryRevoked = memoryDenied || signedOut || (isTsnetMode && waitingForGrant);
+  const canMemory = connected && scopes.includes("memory") && !memoryRevoked;
+  const canChat = connected && scopes.includes("chat") && !signedOut;
+  const chatRevoked = isTsnetMode ? (signedOut || waitingForGrant || (authResolved && !scopes.includes("chat")))
+    : manualDenied || (connected && !scopes.includes("chat"));
   const statusText = connected
     ? isTsnetMode
       ? activeDeviceRole === "client"
@@ -590,24 +720,30 @@ export const App: React.FC = () => {
     <div className="edca-shell">
       {/* Main Content — full height edge-to-edge on Xiaomi 18 Fold outer & inner screens */}
       <main className="edca-main">
-        {nav==="tools"&&<React.Suspense fallback={<p>加载工具库…</p>}><MobileTools register={registerToolsBack}/></React.Suspense>}
+        {nav==="tools"&&<React.Suspense fallback={<p>加载工具库…</p>}><MobileTools peer={cacheKey} connected={canChat} register={registerToolsBack}/></React.Suspense>}
         {/* Retain views in memory across offline->online transitions so cached UI renders instantly. */}
         <div style={{ display: nav === "memories" ? "contents" : "none" }}>
+          {(seenMemories || nav === "memories") && <React.Suspense fallback={<div className="empty" role="status">加载记忆库…</div>}>
           <MemoriesPage
             active={nav === "memories"}
             revision={memoryRevision}
-            key={`mem-${connectionVersion}`}
+            key={`mem-${cacheKey}-${connectionVersion}-${Number(memoryRevoked)}`}
             cacheKey={cacheKey}
             revoked={memoryRevoked}
-            spaces={spaces}
+            onDenied={onMemoryDenied}
+            onCheckSpaces={checkMemorySpaces}
+            spaces={isTsnetMode && phase === "checking" ? [] : spaces ?? []}
+            checkingSpaces={spaces === null && checking}
             connected={canMemory}
             connectError={waitingForGrant ? "" : connectError}
             isTsnetMode={isTsnetMode}
             onOpenConnect={() => switchNav("connect")}
             openAddTrigger={openAddTrigger}
+            consumeQuickAdd={consumeQuickAdd}
             onRailActions={setMemoriesRailActions}
             onRegisterBackHandler={registerMemoriesBack}
           />
+          </React.Suspense>}
         </div>
         <div style={{ display: nav === "groups" ? "contents" : "none" }}>
           <GroupChatMobilePage peerDrafts={chatDrafts}
@@ -616,7 +752,7 @@ export const App: React.FC = () => {
             key={cacheKey+"-"+connectionVersion}
             cacheKey={cacheKey}
             revoked={chatRevoked}
-            spaces={spaces}
+            spaces={spaces ?? [{ space_id: "personal", name: "个人生活" }]}
             connected={canChat}
             canMemory={canMemory}
             canControl={connected && scopes.includes("control")}
@@ -634,6 +770,7 @@ export const App: React.FC = () => {
           />
         </div>
         <div style={{ display: nav === "usage" ? "contents" : "none" }}>
+          {(seenUsage || nav === "usage") && <React.Suspense fallback={<div className="empty" role="status">加载用量统计…</div>}>
           <UsageMobilePage key={cacheKey}
             active={nav === "usage"}
             connected={canChat}
@@ -642,6 +779,7 @@ export const App: React.FC = () => {
             onRailActions={setUsageRailActions}
             onRegisterBackHandler={registerUsageBack}
           />
+          </React.Suspense>}
         </div>
         {/* Preserve the status monitor across tab switches. */}
         <div style={{ display: nav === "connect" ? "contents" : "none" }}>
@@ -664,7 +802,7 @@ export const App: React.FC = () => {
                 setWaitingForGrant(false);
                 setConnectError("正在检查电脑连接…");
                 setConnectionVersion((v) => v + 1);
-                setSpaces([{ space_id: "personal", name: "个人生活" }]);
+                setSpaces(null);
               }
               setConnected(ok);
               if (Array.isArray(nextScopes)) {
@@ -693,7 +831,7 @@ export const App: React.FC = () => {
       </main>
 
       {/* Unified Right-Edge Vertical Control Column (iPhone Duo / Xiaomi 18 Fold Outer & Inner Screen) */}
-      <aside className="edca-right-rail" aria-label="右侧控制栏">
+      <aside className="edca-right-rail" data-page={nav} aria-label="右侧控制栏">
         {/* Zone 1: System status + Theme (top-right cluster) */}
         <div className="edca-rail-sys">
           <button

@@ -1,27 +1,40 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import "../styles/pages-memories.css";
 import {
   ArrowLeft,
-  Bookmark,
   List,
   Pin,
   Plus,
   RefreshCw,
   Search,
   Sparkles,
+  SlidersHorizontal,
+  LockKeyhole,
   Trash2,
   X,
 } from "lucide-react";
 import { MemoryItem, mobileApi } from "../api/mobileClient";
-import { loadCachedMemories, saveCachedMemories } from "../api/localCache";
+import { readableSpaces } from "../api/memorySpaces";
+import { useMemorySync } from "../api/useMemorySync";
+import { canDeleteMemory, isFusion, onlineFusionSources, StaleFusion, withoutMemory } from "../api/memoryFusion";
+import { FusionSources } from "../components/FusionSources";
+import { isMemoryDenied, pruneObservedEdits, readableMemories, recordedTime, localStamp } from "../api/memorySync";
+import { confirmed, defaultFilter, memoryResults, pending, scopeNames, type MemoryFilter, type MemoryTab } from "../api/memorySearch";
+import { MemoryFilterSheet } from "../components/MemoryFilterSheet";
+import { MemoryList } from "../components/MemoryList";
+import { MemoryOverview } from "../components/MemoryOverview";
 import { useRefreshPulse, type RailAction } from "../api/railActions";
 import { MobileMemoryStarfield } from "../components/MobileMemoryStarfield";
 import { SelectField } from "../components/SelectField";
+import "../styles/memory-focus.css";
 
 interface MemoriesPageProps {
   cacheKey?: string;
   revoked?: boolean;
+  onDenied: () => void;
+  onCheckSpaces: (allowed: ReadonlySet<string>) => Promise<boolean>;
   spaces: Array<{ space_id: string; name: string }>;
+  checkingSpaces?: boolean;
   active: boolean;
   revision: number;
   connected: boolean;
@@ -29,6 +42,7 @@ interface MemoriesPageProps {
   isTsnetMode?: boolean;
   onOpenConnect: () => void;
   openAddTrigger: number;
+  consumeQuickAdd: () => void;
   onRailActions?: (actions: RailAction[]) => void;
   onRegisterBackHandler?: (handler: (() => boolean) | null) => void;
 }
@@ -43,6 +57,9 @@ const KIND_LABELS: Record<string, string> = {
 
 const CATEGORIES = [
   "项目进展",
+  "项目决策",
+  "项目约定",
+  "长期偏好",
   "技术方案",
   "个人偏好",
   "日程计划",
@@ -51,10 +68,24 @@ const CATEGORIES = [
   "其他事实",
 ];
 
-export const MemoriesPage: React.FC<MemoriesPageProps> = ({
+// Scope changes remount the reader before a selected record or an in-flight
+// source inspection from another desktop can appear under the new scope.
+export const MemoriesPage: React.FC<MemoriesPageProps> = props => {
+  const spaces = useMemo(() => readableSpaces(props.spaces), [props.spaces]);
+  const scope = JSON.stringify(spaces.map(s => s.space_id).sort());
+  const allowed = useMemo(() => new Set(spaces.map(s => s.space_id)), [scope]);
+  return <MemoryReader key={JSON.stringify([props.cacheKey, props.revoked, scope])} {...props}
+    spaces={spaces} allowed={allowed}/>;
+};
+
+const MemoryReader: React.FC<MemoriesPageProps & { allowed: ReadonlySet<string> }> = ({
+  allowed,
   cacheKey = "",
   revoked = false,
+  onDenied,
+  onCheckSpaces,
   spaces,
+  checkingSpaces,
   active,
   revision,
   connected,
@@ -62,20 +93,175 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
   isTsnetMode = false,
   onOpenConnect,
   openAddTrigger,
+  consumeQuickAdd,
   onRailActions,
   onRegisterBackHandler,
 }) => {
   const refreshPulse = useRefreshPulse(680);
   const starfieldBackRef = useRef<(() => boolean) | null>(null);
-  const [allMemories, setAllMemories] = useState<MemoryItem[]>([]);
-  const [remoteSearchItems, setRemoteSearchItems] = useState<MemoryItem[] | null>(null);
-  const [loading, setLoading] = useState(false);
   const [searching, setSearching] = useState(false);
-  const [error, setError] = useState("");
   const [space, setSpace] = useState("all");
-  const [tab, setTab] = useState<"all" | "pinned" | "fused">("all");
+  const [tab, setTab] = useState<MemoryTab>("all");
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<MemoryItem | null>(null);
+  const [input, setInput] = useState("");
+  const composing = useRef(false);
+  const [imeActive,setImeActive] = useState(false);
+  const [selection, choose] = useState<Pick<MemoryItem, "memory_id" | "space_id"> | null>(null);
+  const setSelected = useCallback((m: MemoryItem | null) =>
+    choose(m ? {memory_id: m.memory_id, space_id: m.space_id} : null), []);
+  const [filterOpen,setFilterOpen] = useState(false);
+  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 600px)").matches);
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 600px)");
+    const changed = () => setWide(media.matches);
+    changed();
+    media.addEventListener("change",changed);
+    return () => media.removeEventListener("change",changed);
+  }, []);
+  const [filter,setFilter] = useState<MemoryFilter>(() => {
+    try { return {...defaultFilter,local:localStorage.getItem("edca_mobile_local_search")==="1"}; }
+    catch { return defaultFilter; }
+  });
+  const {
+    rows:allMemories, busy:loading, ready, progress, syncedAt, error, setError,
+    epoch, sync, commit, deny, alive, incomplete,
+  } = useMemorySync({cacheKey, active, connected, revoked, revision, allowed, onDenied, onCheckSpaces});
+  const [writing, setWriting] = useState(false);
+  const [remote, setRemote] = useState<{key:string; data:MemoryItem[]}|null>(null);
+  const [searchError, setSearchError] = useState("");
+  const searchNow = useRef<(() => void) | null>(null);
+  const searchKey = JSON.stringify([space,tab,query.trim(),filter.tag,filter.scope]);
+  const remoteKey = JSON.stringify([searchKey,epoch]);
+  const retriedSearch = useRef<string | null>(null);
+  const useRemote = allowed.size > 0 && active && ready && connected && !incomplete && !filter.local && !revoked && !imeActive && !!query.trim();
+
+  useEffect(() => {
+    setSearchError("");
+    setRemote(null);
+    setSearching(false);
+    if (!useRemote) return;
+    let live = true;
+    let started = false;
+    const controller = new AbortController();
+    const run = async () => {
+      if (!live || started || composing.current || document.hidden) return;
+      started = true;
+      setSearching(true);
+      try {
+        const res = await mobileApi.listMemories({ space, tab, q:query.trim() },controller.signal);
+        if (!live || !alive.current || controller.signal.aborted) return;
+        const data = readableMemories(res.memories, allowed);
+        const kept = pruneObservedEdits(allMemories, data);
+        if (kept !== allMemories) {
+          // The same query may disagree with a lagging host repeatedly.
+          // Remove known-stale rows immediately and retry at most once.
+          commit(rows => rows === allMemories ? kept : pruneObservedEdits(rows, data), true);
+          if (retriedSearch.current !== searchKey) {
+            retriedSearch.current = searchKey;
+            void sync(true);
+          } else setError("电脑搜索结果与清单有变化，请重新同步");
+          return;
+        }
+        retriedSearch.current = null;
+        setRemote({key:remoteKey, data});
+      } catch (e:any) {
+        if (!live || !alive.current || controller.signal.aborted) return;
+        if (isMemoryDenied(e)) deny();
+        else setSearchError("电脑搜索暂不可用，已保留本机匹配");
+      } finally {
+        if (live) setSearching(false);
+      }
+    };
+    const timer = window.setTimeout(() => void run(),320);
+    searchNow.current = () => { window.clearTimeout(timer); void run(); };
+    return () => {
+      live = false;
+      controller.abort();
+      searchNow.current = null;
+      window.clearTimeout(timer);
+    };
+  }, [useRemote, remoteKey, searchKey, query, space, tab, alive, deny, allowed,
+      allMemories, commit, sync, setError]);
+
+  const updateQuery = (value:string) => {
+    setInput(value);
+    if (!composing.current) setQuery(value);
+    setSelected(null);
+  };
+  const composition = (value:string, active:boolean) => {
+    composing.current=active;
+    setImeActive(active);
+    updateQuery(value);
+  };
+  const submitSearch = (event:React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing || composing.current || event.keyCode === 229) return;
+    event.preventDefault();
+    searchNow.current?.();
+    event.currentTarget.blur();
+  };
+
+  const remoteRows = useRemote && remote?.key === remoteKey ? remote.data : null;
+  const { rows:items, semantic } = useMemo(() => memoryResults(
+    allMemories, remoteRows, query, space, tab, filter
+  ), [allMemories,remoteRows,query,space,tab,filter]);
+  const resetFilters = () => {
+    setFilter({...defaultFilter,local:filter.local});
+    setTab("all");
+    updateQuery("");
+  };
+  const hasFocus = !!filter.tag || filter.scope !== "all";
+  const focusText = [filter.tag && "#" + filter.tag, filter.scope !== "all" && scopeNames[filter.scope]].filter(Boolean).join(" · ");
+  const applyFilter = (next:MemoryFilter) => {
+    setFilter(next);
+    setSelected(null);
+    setFilterOpen(false);
+    try { localStorage.setItem("edca_mobile_local_search", next.local ? "1" : "0"); } catch {}
+  };
+  const changeSpace = (next:string) => {
+    setSpace(next);
+    setSelected(null);
+    setFilter(prev => ({...prev,tag:""}));
+  };
+  const filterButton = <button type="button" aria-label="筛选记忆" title="筛选记忆" aria-haspopup="dialog"
+    className={"mf-trigger"+(hasFocus || filter.local || filter.fold ? " is-set" : "")}
+    onClick={() => setFilterOpen(true)}><SlidersHorizontal size={17}/></button>;
+  const focusStrip = (hasFocus || filter.local || filter.fold) ? <div className="mf-applied">
+    {hasFocus && <button title={focusText} onClick={() => {setFilter({...filter,scope:"all",tag:""});setSelected(null);}}>
+      <span>{focusText}</span><X size={13}/></button>}
+    {filter.local && <button onClick={() => setFilterOpen(true)}><LockKeyhole size={12}/>本机搜索</button>}
+    {filter.fold && <button onClick={() => setFilterOpen(true)}>同文折叠</button>}
+  </div> : null;
+  const status = progress ? "同步 " + progress : loading || !ready ? "正在同步"
+    : !connected ? "离线缓存"
+    : searching ? "电脑检索中"
+    : query.trim() ? (semantic.size ? "含 " + semantic.size + " 条语义补充" : "本机匹配")
+    : syncedAt ? "已核对 " + new Date(syncedAt).toTimeString().slice(0,5) : "尚未同步";
+  const notice = error || searchError;
+  const disabled = !allowed.size || !connected || revoked || writing || !ready || loading;
+
+  // Derive the detail synchronously. A removed or changed manifest row must
+  // never survive for a frame in a separate copy of the selected item.
+  const selected = useMemo(() => selection ? items.find(m => m.memory_id === selection.memory_id &&
+    m.space_id === selection.space_id) || null : null, [selection, items]);
+  const fused = !!selected && isFusion(selected);
+  const canDelete = !!selected && canDeleteMemory(selected);
+  const deleteCheck = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    if (selection && !selected) setSelected(null);
+    return () => deleteCheck.current?.abort();
+  }, [selection, selected, connected, active, setSelected]);
+
+  const staleFusion = (m: MemoryItem) => {
+    if (!alive.current) return;
+    commit(rows => rows.filter(row => row.memory_id !== m.memory_id ||
+      row.space_id !== m.space_id || row.revision !== m.revision), true);
+    setSelected(null);
+    setError("这条融合摘要已变化或不可用，请刷新记忆库后核对");
+  };
+  const fusionDetail = fused && selected && active && !revoked ?
+    <FusionSources key={JSON.stringify([selected.space_id, selected.memory_id, selected.revision, connected, epoch])}
+      item={selected} cached={allMemories} online={connected} onDenied={deny} onStale={staleFusion}/> : null;
+
   const [viewMode, setViewMode] = useState<"starfield" | "list">(() => {
     try {
       return localStorage.getItem("edca_mobile_memory_view") === "list" ? "list" : "starfield";
@@ -103,261 +289,101 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
   const [newPinned, setNewPinned] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const allMemoriesRef = useRef<MemoryItem[]>([]);
-  allMemoriesRef.current = allMemories;
-  const generation = useRef(0);
-  const lastFetch = useRef(0);
-  const searchGeneration = useRef(0);
-  const searchTimer = useRef<number | undefined>(undefined);
-
-  // Instant cold-start hydration from IndexedDB
-  useEffect(() => {
-    if (revoked || !cacheKey) {
-      if (revoked) {
-        setAllMemories([]);
-        setRemoteSearchItems(null);
-        setSelected(null);
-      }
-      return;
-    }
-    let cancelled = false;
-    void loadCachedMemories(cacheKey).then((cached) => {
-      if (!cancelled && cached && cached.length > 0 && allMemoriesRef.current.length === 0) {
-        setAllMemories(cached);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [cacheKey, revoked]);
-
-  const syncIncremental = useCallback(async () => {
-    if (!connected) return;
-    const request = ++generation.current;
-    lastFetch.current = Date.now();
-    setLoading(true);
-    setError("");
-    try {
-      let merged: MemoryItem[] | null = null;
-      // Fast path for empty local cache: 1 single compressed round-trip instead of 4 serial requests.
-      if (allMemoriesRef.current.length === 0) {
-        const res = await mobileApi.listMemories({ space: "all", tab: "all" });
-        if (request !== generation.current) return;
-        merged = res.memories || [];
-      } else {
-        try {
-          const man = await mobileApi.memoriesManifest();
-          if (request !== generation.current) return;
-          const manifestItems = Array.isArray(man?.items) ? man.items : [];
-          const localMap = new Map(allMemoriesRef.current.map((m) => [m.memory_id, m]));
-          const changedIds: string[] = [];
-          for (const it of manifestItems) {
-            const existing = localMap.get(it.memory_id);
-            const localStamp = existing ? existing.updated_at || existing.created_at || "" : "";
-            if (!existing || localStamp !== (it.updated_at || "") || Boolean(existing.pinned) !== Boolean(it.pinned)) {
-              changedIds.push(it.memory_id);
-            }
-          }
-          const fetchedMap = new Map<string, MemoryItem>();
-          for (let i = 0; i < changedIds.length; i += 60) {
-            const chunk = changedIds.slice(i, i + 60);
-            const batchRes = await mobileApi.memoriesBatch(chunk);
-            if (request !== generation.current) return;
-            for (const m of batchRes.memories || []) {
-              fetchedMap.set(m.memory_id, m);
-            }
-            // Progressive commit so partial downloads still appear immediately
-            const partial = manifestItems
-              .map((it) => fetchedMap.get(it.memory_id) || localMap.get(it.memory_id))
-              .filter((m): m is MemoryItem => Boolean(m));
-            setAllMemories(partial);
-            if (cacheKey) void saveCachedMemories(cacheKey, partial);
-          }
-          merged = manifestItems
-            .map((it) => fetchedMap.get(it.memory_id) || localMap.get(it.memory_id))
-            .filter((m): m is MemoryItem => Boolean(m));
-        } catch (manifestErr: any) {
-          // Fallback for older desktop daemons without /api/memories/manifest yet
-          const code = manifestErr?.code || "";
-          const msg = String(manifestErr?.message || "");
-          if (code === "operation_not_allowed" || msg.includes("404") || msg.includes("未授权或仅能在电脑端")) {
-            const res = await mobileApi.listMemories({ space: "all", tab: "all" });
-            if (request !== generation.current) return;
-            merged = res.memories || [];
-          } else {
-            throw manifestErr;
-          }
-        }
-      }
-      if (request !== generation.current || !merged) return;
-      setAllMemories(merged);
-      if (cacheKey) void saveCachedMemories(cacheKey, merged);
-      setSelected((prev) =>
-        prev ? merged!.find((m) => m.memory_id === prev.memory_id) || null : null
-      );
-    } catch (e: any) {
-      if (request === generation.current) setError(e?.message || "读取记忆失败");
-    } finally {
-      if (request === generation.current) setLoading(false);
-    }
-  }, [connected, cacheKey]);
-
-  const loadMemories = useCallback(async () => {
-    window.clearTimeout(searchTimer.current);
-    if (!connected) return;
-    if (query.trim()) {
-      const request = ++searchGeneration.current;
-      setSearching(true);
-      setError("");
-      try {
-        const res = await mobileApi.listMemories({ space, tab, q: query });
-        if (request !== searchGeneration.current) return;
-        setRemoteSearchItems(res.memories || []);
-      } catch (e: any) {
-        if (request === searchGeneration.current) setError(e?.message || "搜索记忆失败");
-      } finally {
-        if (request === searchGeneration.current) setSearching(false);
-      }
-      return;
-    }
-    setRemoteSearchItems(null);
-    await syncIncremental();
-  }, [connected, space, tab, query, syncIncremental]);
-
-  // Sync full/incremental list only when connection or revision changes (NOT on space/tab filter changes!)
-  useEffect(() => {
-    if (!connected) return;
-    void syncIncremental();
-    return () => {
-      ++generation.current;
-    };
-  }, [connected, revision, syncIncremental]);
-
-  // While the query is in flight use the scoped local matches, never an old result.
-  useEffect(() => {
-    setRemoteSearchItems(null);
-    setSearching(false);
-    if (!connected || revoked || !query.trim()) return;
-    searchTimer.current = window.setTimeout(() => void loadMemories(), 280);
-    return () => {
-      ++searchGeneration.current;
-      window.clearTimeout(searchTimer.current);
-    };
-  }, [connected, revoked, query, space, tab, loadMemories, revision]);
-
-  useEffect(() => {
-    if (active && connected && lastFetch.current && Date.now() - lastFetch.current > 30000) {
-      void syncIncremental();
-    }
-  }, [active, connected, syncIncremental]);
-
-  const items = useMemo(() => {
-    if (revoked) return [];
-    const remote = connected && query.trim() && remoteSearchItems !== null;
-    const qLower = query.trim().toLowerCase();
-    return (remote ? remoteSearchItems! : allMemories).filter((m) => {
-      if (space !== "all" && m.space_id !== space) return false;
-      if (tab === "pinned" && !m.pinned) return false;
-      if (tab === "fused" && m.kind !== "fused" && !m.is_fused && !m.fusion?.source_ids?.length) return false;
-      if (qLower && !remote) {
-        const hay = `${m.summary || ""} ${m.verbatim_quote || ""} ${(m.keywords || []).join(" ")} ${(m.entities || []).join(" ")}`.toLowerCase();
-        return hay.includes(qLower);
-      }
-      return true;
-    });
-  }, [allMemories, remoteSearchItems, space, tab, query, connected, revoked]);
-
-  const consumed = useRef(openAddTrigger);
-  useEffect(() => {
-    if (openAddTrigger > consumed.current) {
-      consumed.current = openAddTrigger;
-      setShowAdd(true);
-    }
-  }, [openAddTrigger]);
-
-  const handleTogglePin = async (m: MemoryItem) => {
-    if (!connected) {
-      setError("正在连接电脑，连上后才能修改置顶状态");
-      return;
-    }
-    try {
-      const res = await mobileApi.updateMemoryMeta(m.memory_id, { pinned: !m.pinned });
-      if (res.memory) {
-        const next = allMemoriesRef.current.map((x) => (x.memory_id === m.memory_id ? res.memory : x));
-        setAllMemories(next);
-        setRemoteSearchItems(prev => prev?.map(x => x.memory_id === m.memory_id ? res.memory : x) ?? null);
-        if (cacheKey) void saveCachedMemories(cacheKey, next);
-        setSelected(res.memory);
-      }
-    } catch (e: any) {
-      setError(e?.message || "更新置顶状态失败");
-    }
+  const openAdd = () => {
+    if (disabled) return;
+    const chosen = space !== "all" ? space : spaces.find(s => s.space_id === "personal")?.space_id || spaces[0]?.space_id;
+    if (!newSummary && !newText && !newKeywords) setNewSpace(chosen || "");
+    if (!newSummary && !newText) setNewCategory(filter.scope === "decision" ? "项目决策" : "项目进展");
+    setShowAdd(true);
   };
 
-  const handleDelete = async (m: MemoryItem) => {
-    if (!connected) {
-      setError("正在连接电脑，连上后才能删除记忆");
-      return;
+  useEffect(() => {
+    if (openAddTrigger && active && ready && !disabled) {
+      consumeQuickAdd();
+      openAdd();
     }
-    if (!window.confirm("确定删除这条记忆吗？")) return;
+  }, [openAddTrigger,active,ready,disabled,consumeQuickAdd]);
+
+  const handleFailure = (e:any, fallback:string) => {
+    if (!alive.current) return;
+    if (isMemoryDenied(e)) { deny(); return; }
+    setError(e?.message || fallback);
+  };
+
+  const handleTogglePin = async (m:MemoryItem) => {
+    if (disabled || saving) return;
+    setWriting(true);
     try {
-      await mobileApi.deleteMemory(m.memory_id);
-      const next = allMemoriesRef.current.filter((x) => x.memory_id !== m.memory_id);
-      setAllMemories(next);
-      setRemoteSearchItems(prev => prev?.filter(x => x.memory_id !== m.memory_id) ?? null);
-      if (cacheKey) void saveCachedMemories(cacheKey, next);
-      if (selected?.memory_id === m.memory_id) setSelected(null);
-    } catch (e: any) {
-      setError(e?.message || "删除失败");
+      const result = await mobileApi.pinMemory(m.memory_id, !m.pinned);
+      if (!alive.current) return;
+      const updated = readableMemories([result.memory], allowed)[0];
+      if (updated?.memory_id !== m.memory_id || updated.space_id !== m.space_id || !!updated.pinned === !!m.pinned)
+        throw Error("置顶状态未更新，请刷新核对");
+      commit(rows => rows.map(x => x.memory_id === m.memory_id ? updated : x));
+    } catch (e) { handleFailure(e, "更新置顶状态失败"); }
+    finally { if (alive.current) setWriting(false); }
+  };
+
+  const handleDelete = async (m:MemoryItem) => {
+    if (disabled || saving || !canDeleteMemory(m) || !allowed.has(m.space_id)) return;
+    const message = isFusion(m) ? "仅删除这条融合摘要？电脑上的原始记录会保留。"
+      : "只删除电脑端的这条记忆，保留来源消息。确定删除吗？";
+    if (!window.confirm(message + "\n" + m.summary.slice(0,64))) return;
+    setWriting(true);
+    const check = deleteCheck.current = new AbortController();
+    try {
+      if (isFusion(m)) {
+        // A cached modern record can outlive a downgrade of its host.
+        // Reconfirm the same authorized summary before deleting it.
+        await onlineFusionSources(mobileApi, m, check.signal);
+        if (check.signal.aborted || !alive.current) return;
+      }
+      const result = await mobileApi.deleteMemory(m.memory_id);
+      if (!alive.current) return;
+      if (result.deleted !== true && result.ok !== true) throw Error("电脑未确认删除，请刷新核对");
+      commit(rows => withoutMemory(rows, m), true);
+      setSelected(null);
+      void sync(true);
+    } catch (e) {
+      if (e instanceof StaleFusion) staleFusion(m);
+      else if (!check.signal.aborted) handleFailure(e,"删除失败");
     }
+    finally { if (alive.current) setWriting(false); }
   };
 
   const handleCreate = async () => {
-    if (!connected) {
-      setError("正在连接电脑，连上后才能保存新记忆");
-      return;
-    }
-    const body = (newText || newSummary).trim();
-    if (!body) return;
+    const body = newText.trim() || newSummary.trim();
+    if (!body || disabled || saving || !spaces.some(s => s.space_id === newSpace)) return;
     setSaving(true);
     try {
-      const kw = newKeywords
-        .split(/[,，\s]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const res = await mobileApi.createMemory({
-        space_id: newSpace,
-        summary: (newSummary || body.slice(0, 100)).trim(),
-        text: body,
-        kind: "fact",
-        category: newCategory,
-        keywords: kw,
-        pinned: newPinned,
+      const result = await mobileApi.createMemory({
+        space_id:newSpace, summary:newSummary.trim() || body.slice(0,100), text:body,
+        kind:newCategory === "项目决策" || newCategory === "项目约定" ? "decision" : "fact",
+        category:newCategory, keywords:[...new Set(newKeywords.split(/[,，\s]+/).filter(Boolean))],
+        pinned:newPinned,
       });
-      if (res.memory) {
-        const next = [res.memory, ...allMemoriesRef.current];
-        setAllMemories(next);
-        if (cacheKey) void saveCachedMemories(cacheKey, next);
-        setSelected(res.memory);
-      }
+      if (!alive.current) return;
+      const created = readableMemories([result.memory], allowed)[0];
+      if (!created || created.space_id !== newSpace) throw Error("请刷新核对保存结果");
+      commit(rows => [created,...rows.filter(m => m.memory_id !== created.memory_id)]);
+      if (space !== "all") setSpace(newSpace);
+      resetFilters();
+      setSelected(created);
       setShowAdd(false);
       setNewSummary("");
       setNewText("");
       setNewKeywords("");
       setNewPinned(false);
-    } catch (e: any) {
-      setError(e?.message || "保存记忆失败");
-    } finally {
-      setSaving(false);
-    }
+    } catch (e) { handleFailure(e,"保存记忆失败"); }
+    finally { if (alive.current) setSaving(false); }
   };
 
   const railHandlersRef = useRef({
-    openAdd: () => setShowAdd(true),
+    openAdd,
     toggleView: () => switchViewMode(viewMode === "starfield" ? "list" : "starfield"),
     refresh: () => {
       refreshPulse.trigger();
-      void loadMemories();
+      void sync(true);
     },
     closeSelected: () => setSelected(null),
     togglePin: () => {
@@ -368,11 +394,11 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
     },
   });
   railHandlersRef.current = {
-    openAdd: () => setShowAdd(true),
+    openAdd,
     toggleView: () => switchViewMode(viewMode === "starfield" ? "list" : "starfield"),
     refresh: () => {
       refreshPulse.trigger();
-      void loadMemories();
+      void sync(true);
     },
     closeSelected: () => setSelected(null),
     togglePin: () => {
@@ -413,6 +439,7 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
 
   useEffect(() => {
     if (!onRailActions) return;
+    if (revoked || !allowed.size) { onRailActions([]); return; }
     if (selectedId) {
       onRailActions([
         {
@@ -430,25 +457,25 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
           icon: <Pin size={15} />,
           active: selectedPinned,
           tone: selectedPinned ? "accent" : "default",
-          disabled: !connected,
+          disabled,
           onClick: () => railHandlersRef.current.togglePin(),
         },
-        {
+        ...(canDelete ? [{
           id: "mem-del",
           label: "删除",
-          title: "删除此记忆",
+          title: fused ? "仅删除融合摘要" : "删除此记忆",
           icon: <Trash2 size={15} />,
-          tone: "danger",
-          disabled: !connected,
+          tone: "danger" as const,
+          disabled,
           onClick: () => railHandlersRef.current.deleteSelected(),
-        },
+        }] : []),
         {
           id: "mem-add-detail",
           label: "记一条",
           title: "记录新记忆",
           icon: <Plus size={16} />,
           tone: "primary",
-          disabled: !connected,
+          disabled,
           onClick: () => railHandlersRef.current.openAdd(),
         },
       ]);
@@ -462,7 +489,7 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
         title: "新增记忆",
         icon: <Plus size={17} />,
         tone: "primary",
-        disabled: !connected,
+        disabled,
         onClick: () => railHandlersRef.current.openAdd(),
       },
       {
@@ -479,14 +506,25 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
         title: "同步电脑端记忆库",
         icon: <RefreshCw size={15} />,
         spinning: isRefreshSpinning,
-        disabled: !connected || loading,
+        disabled: disabled || loading,
         onClick: () => railHandlersRef.current.refresh(),
       },
     ]);
-  }, [onRailActions, connected, viewMode, selectedId, selectedPinned, loading, isRefreshSpinning]);
+  }, [onRailActions, connected, viewMode, selectedId, selectedPinned, loading, isRefreshSpinning, disabled, canDelete, fused, revoked, allowed]);
+
+  if (connected && !revoked && !allowed.size) {
+    if (checkingSpaces) return <div className="empty" role="status">正在核对空间授权…</div>;
+    return <div className="empty" role="status">
+      <strong>当前没有可访问的记忆空间</strong>
+      <p>请在电脑上核对空间授权，再重新同步。</p>
+      <button className="btn btn-primary" disabled={loading || !ready} onClick={() => void sync(true)}>
+        重新同步
+      </button>
+    </div>;
+  }
 
   const hasOfflineCache = !revoked && allMemories.length > 0;
-  if (!connected && !hasOfflineCache) {
+  if (revoked || (!connected && !hasOfflineCache)) {
     return (
       <div
         style={{
@@ -502,10 +540,10 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
       >
         <Sparkles size={34} color="var(--accent)" />
         <div style={{ fontSize: 17, fontWeight: 600 }}>
-          {isTsnetMode ? (connectError ? "电脑连接未就绪" : "尚未获得记忆库访问授权") : "尚未连接电脑端 EDCA"}
+          {revoked ? "记忆访问已暂停" : !ready ? "正在读取手机缓存" : isTsnetMode ? (connectError ? "电脑连接未就绪" : "尚未获得记忆库访问授权") : "尚未连接电脑端 EDCA"}
         </div>
         <div style={{ color: "var(--ink-secondary)", maxWidth: 340, lineHeight: 1.6 }}>
-          {connectError ||
+          {revoked ? "请在电脑端核对记忆库授权后重新连接。" : connectError ||
             (isTsnetMode
               ? "请在电脑端「设备互联」中为这台手机开启「允许访问记忆库」权限，或检查私网连接状态。"
               : "请先配置你的云服务器中转地址（或 Tailscale 内网地址）与访问令牌，即可同步浏览电脑端全部记忆。")}
@@ -518,22 +556,33 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
   }
 
   return (
-    <div className={`split-layout ${selected ? "has-selection" : ""}`}>
+    <div className={`split-layout mf-layout ${onRailActions ? "mf-with-rail" : ""} ${selected ? "has-selection" : ""}`}>
+      {filterOpen && active && <MemoryFilterSheet memories={allMemories} space={space} value={filter}
+        close={() => setFilterOpen(false)} apply={applyFilter}/>}
       {viewMode === "starfield" ? (
         <MobileMemoryStarfield
           items={items}
           selected={selected}
+          fusionDetail={fusionDetail}
           active={active}
           loading={loading || searching}
           connected={connected}
-          error={error}
-          query={query}
+          error={notice}
+          query={input}
+          committedQuery={query}
+          onComposition={composition}
+          onSubmit={submitSearch}
+          filterButton={filterButton}
+          focusStrip={focusStrip}
+          focused={hasFocus}
+          disabled={disabled}
+          searchStatus={status}
           space={space}
           spaces={spaces}
           tab={tab}
-          onQuery={setQuery}
-          onSpace={setSpace}
-          onAll={() => { setTab("all"); setQuery(""); }}
+          onQuery={updateQuery}
+          onSpace={changeSpace}
+          onAll={resetFilters}
           onSelect={setSelected}
           onSwitchToList={() => switchViewMode("list")}
           onRefresh={() => railHandlersRef.current.refresh()}
@@ -546,6 +595,7 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
       {/* Left pane: Search & Memory list */}
       <div className="pane-left">
         <div className="m-mem-head">
+          <div className="mf-title"><h1>记忆库</h1><b>{items.length}</b><span role="status">{status}</span></div>
           <div className="m-mem-head-top outer-rail-moved">
             <div className="m-view-seg" role="tablist" aria-label="记忆视图切换" style={{ flexShrink: 0 }}>
               <button
@@ -562,34 +612,33 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
             </div>
             <button
               className="btn btn-primary btn-sm"
-              onClick={() => setShowAdd(true)}
+              disabled={disabled} onClick={openAdd}
             >
               <Plus size={14} /> 记一条
             </button>
           </div>
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <div className="mf-searchline">
             <div className="m-mem-search">
               <Search size={16} />
-              <input
-                className="field-input"
-                placeholder="语义搜索电脑端记忆..."
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void loadMemories();
-                }}
-              />
+              <input className="field-input" aria-label="搜索记忆" enterKeyHint="search" inputMode="search"
+                placeholder={filter.local || !connected ? "本机搜索" : "搜索记忆"}
+                value={input} onChange={e => updateQuery(e.currentTarget.value)}
+                onCompositionStart={e => composition(e.currentTarget.value,true)}
+                onCompositionEnd={e => composition(e.currentTarget.value,false)}
+                onKeyDown={submitSearch}/>
+              {!!input && <button aria-label="清空搜索" onClick={() => composition("",false)}><X size={15}/></button>}
             </div>
-            <button className="btn btn-ghost btn-icon outer-rail-moved" onClick={() => railHandlersRef.current.refresh()} title="刷新" aria-label="刷新">
+            {filterButton}
+            <button className="btn btn-ghost btn-icon outer-rail-moved" disabled={disabled || loading}
+              onClick={() => railHandlersRef.current.refresh()} title="完整刷新" aria-label="完整刷新">
               <RefreshCw size={15} className={isRefreshSpinning ? "spin" : ""} />
             </button>
           </div>
-
           <div className="m-mem-filters">
             <SelectField
               className="field-select"
               value={space}
-              onChange={(v) => setSpace(v)}
+              onChange={changeSpace}
               ariaLabel="记忆空间"
               title="选择记忆空间"
               options={[
@@ -610,66 +659,32 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
                   role="tab"
                   aria-selected={tab === k}
                   className={`m-mem-tab ${tab === k ? "active" : ""}`}
-                  onClick={() => setTab(k)}
+                  onClick={() => {setTab(k);setSelected(null);}}
                 >
                   {lbl}
                 </button>
               ))}
             </div>
           </div>
-          {error && <div className="m-mem-error">{error}</div>}
+          {focusStrip}
+          {notice && <div className="m-mem-error" role="status">{notice}</div>}
         </div>
-
-        <div className="scroll-y m-mem-list">
-          {!loading && !searching && items.length === 0 && (
-            <div className="empty">
-              <div className="empty-icon"><Search size={22} /></div>
-              <div className="empty-title">暂无匹配的记忆</div>
-              <div className="empty-hint">换个关键词，或切换到「全部」筛选再试</div>
-            </div>
-          )}
-          {items.map((m) => {
-            const active = selected?.memory_id === m.memory_id;
-            return (
-              <div
-                key={m.memory_id}
-                className={`memory-card-item m-mem-card ${active ? "active" : ""}`}
-                role="button"
-                tabIndex={0}
-                onClick={() => setSelected(m)}
-                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelected(m); } }}
-              >
-                <div className="m-mem-card-head">
-                  {m.pinned && <Pin size={13} color="var(--accent)" />}
-                  {m.category && <span className="badge badge-accent">{m.category}</span>}
-                  {m.kind && <span className="badge">{KIND_LABELS[m.kind] || m.kind}</span>}
-                  <span className="m-mem-card-date">
-                    {(m.updated_at || m.created_at || "").slice(0, 10)}
-                  </span>
-                </div>
-                <div className="memory-card-summary">
-                  {m.summary}
-                </div>
-                {Array.isArray(m.keywords) && m.keywords.length > 0 && (
-                  <div className="m-mem-card-kw">
-                    {m.keywords.slice(0, 4).map((kw) => (
-                      <span key={kw}>#{kw}</span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <MemoryList items={items} selected={selectedId} choose={setSelected} query={query}
+          fold={filter.fold} spaces={spaces} semantic={semantic} active={active}
+          busy={busyLoading || !ready} resetKey={JSON.stringify([space,tab,query,filter])}
+          reset={() => {changeSpace("all");resetFilters();}}/>
       </div>
 
       {/* Center/Right detail pane */}
       <div className="pane-center">
         {!selected ? (
-          <div className="empty" style={{ flex: 1 }}>
-            <div className="empty-icon"><Bookmark size={24} /></div>
-            <div className="empty-title">点击任意记忆查看详情</div>
-          </div>
+          wide && <MemoryOverview items={allMemories} space={space}
+            name={space==="all" ? "全部空间" : spaces.find(s => s.space_id === space)?.name || "当前空间"}
+            focus={(scope,tag,pin) => {
+              updateQuery("");
+              setTab(pin ? "pinned" : "all");
+              setFilter({...filter,scope,tag});
+            }}/>
         ) : (
           <>
             <div className="m-mem-detail-head">
@@ -680,26 +695,33 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
                 <ArrowLeft size={16} /> 返回
               </button>
               <span className="m-mem-detail-title">记忆详情</span>
-              <button className={`btn btn-sm outer-rail-moved ${selected.pinned ? "btn-primary" : "btn-ghost"}`} onClick={() => void handleTogglePin(selected)}>
+              {wide && <button className="btn btn-ghost btn-sm mf-return" onClick={() => setSelected(null)}>
+                <ArrowLeft size={14}/>概览</button>}
+              <button className={`btn btn-sm outer-rail-moved ${selected.pinned ? "btn-primary" : "btn-ghost"}`} disabled={disabled} onClick={() => void handleTogglePin(selected)}>
                 <Pin size={14} />
                 {selected.pinned ? "已置顶" : "置顶"}
               </button>
-              <button className="btn btn-danger btn-sm btn-icon outer-rail-moved" aria-label="删除记忆" onClick={() => void handleDelete(selected)}>
+              {canDelete && <button className="btn btn-danger btn-sm btn-icon outer-rail-moved"
+                aria-label={fused ? "仅删除融合摘要" : "删除记忆"} disabled={disabled} onClick={() => void handleDelete(selected)}>
                 <Trash2 size={14} />
-              </button>
+              </button>}
             </div>
 
-            <div className="scroll-y m-mem-detail">
+            <div className="scroll-y m-mem-detail" key={selected.memory_id}>
+              {pending(selected) && <div className="mf-caution">待确认 · 核对原文前，暂不作为已确认的约定。</div>}
               <div className="m-mem-chips">
                 {selected.category && <span className="badge badge-accent">{selected.category}</span>}
-                {selected.kind && <span className="badge">{KIND_LABELS[selected.kind] || selected.kind}</span>}
-                {selected.source_agent && <span className="badge">来源: {selected.source_agent}</span>}
-                {selected.created_at && <span className="badge">{selected.created_at.replace("T", " ").slice(0, 16)}</span>}
+                {!fused && selected.kind && <span className="badge">{KIND_LABELS[selected.kind] || selected.kind}</span>}
+                <span className="badge">{spaces.find(s => s.space_id === selected.space_id)?.name || selected.space_id}</span>
+                {confirmed(selected) && <span className="badge badge-accent">已确认</span>}
+                {!fused && selected.source_agent && <span className="badge">来源 · {selected.source_agent === "manual" ? "手动记录" : selected.source_agent}</span>}
+                {recordedTime(selected) && <span className="badge">记录于 {localStamp(recordedTime(selected))}</span>}
+                {selected.effective_at && selected.effective_at !== recordedTime(selected) && <span className="badge">生效于 {localStamp(selected.effective_at)}</span>}
               </div>
 
-              <div className="memory-detail-text m-mem-summary">{selected.summary}</div>
+              {fused ? fusionDetail : <div className="memory-detail-text m-mem-summary">{selected.summary}</div>}
 
-              {selected.verbatim_quote && (
+              {!fused && selected.verbatim_quote && selected.verbatim_quote !== selected.summary && (
                 <div className="memory-detail-text m-mem-quote">{selected.verbatim_quote}</div>
               )}
 
@@ -736,7 +758,7 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
       )}
 
       {/* Add Memory Modal */}
-      {showAdd && (
+      {showAdd && active && (
         <div className="modal-backdrop" onClick={() => setShowAdd(false)}>
           <div className="modal-card" role="dialog" aria-label="新增记忆" aria-modal="true" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
@@ -746,6 +768,7 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
               </button>
             </div>
             <div className="modal-body">
+              {(!connected || error) && <div className="m-mem-error">{!connected ? "连接恢复后可保存" : error}</div>}
               <div>
                 <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginBottom: 4 }}>摘要标题</div>
                 <input
@@ -805,7 +828,7 @@ export const MemoriesPage: React.FC<MemoriesPageProps> = ({
               <button className="btn btn-ghost" onClick={() => setShowAdd(false)}>
                 取消
               </button>
-              <button className="btn btn-primary" disabled={saving || !(newText.trim() || newSummary.trim())} onClick={() => void handleCreate()}>
+              <button className="btn btn-primary" disabled={disabled || saving || !spaces.some(s => s.space_id === newSpace) || !(newText.trim() || newSummary.trim())} onClick={() => void handleCreate()}>
                 {saving ? "保存中..." : "保存到电脑端"}
               </button>
             </div>

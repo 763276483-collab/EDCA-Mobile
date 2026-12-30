@@ -281,3 +281,96 @@
     min-height: 58px;
   }
 }
+
+.phoneStudy {
+  position: relative;
+}
+.phoneStudy .readStack > * {
+  flex-shrink: 0;
+}
+.phoneStudy .readHint {
+  padding: 4px 10px;
+}
+.phoneQA {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: min(76%, 680px);
+  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 14px calc(12px + var(--safe-bottom, 0px));
+  border-radius: 18px 18px 0 0;
+  box-shadow: 0 -8px 38px #0003;
+  z-index: 10;
+}
+.phoneQA.full {
+  position: static;
+  flex: 1;
+  min-height: 0;
+  box-shadow: none;
+  border-radius: 0;
+}
+.phoneQA .qaHistory {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.phoneQA section {
+  padding: 12px 3px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.phoneQA section b,
+.phoneQA section small {
+  display: block;
+  margin: 5px 0;
+}
+.phoneQA p {
+  white-space: pre-wrap;
+  line-height: 1.75;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.phoneQA .qaQuote {
+  font-size: 12px;
+  text-align: left;
+  overflow: hidden;
+  color: var(--accent);
+}
+.phoneStudy .phoneQA textarea {
+  min-height: 56px;
+  flex: 0 1 76px;
+}
+@media (max-height: 540px) {
+  .phoneQA {
+    height: 100%;
+    gap: 4px;
+    padding: 6px;
+  }
+  .phoneQA small {
+    font-size: 11px;
+  }
+}
+
+.phoneStudy .readHint button {
+  flex: none;
+  padding-inline: 12px;
+}
+.phoneQA .readLine {
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.phoneQA .readLine button {
+  min-height: 36px;
+}
+.phoneStudy .phoneQA .readLine button {
+  flex: none;
+}
+.phoneQA .qaHistory section {
+  user-select: text;
+  -webkit-user-select: text;
+}

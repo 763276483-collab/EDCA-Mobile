@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5175",
     "build": "tsc && vite build",
+    "test:memory": "node --test scripts/mobile-memory.test.mjs",
     "preview": "vite preview --host 0.0.0.0 --port 4175",
     "cap:add:android": "npx cap add android",
     "cap:sync": "npm run build && npx cap sync android",

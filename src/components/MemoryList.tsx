@@ -3,7 +3,7 @@ import { ChevronDown, CircleHelp, Pin, Search } from "lucide-react";
 import type { MemoryItem } from "../api/mobileClient";
 import { pending, readGroups } from "../api/memorySearch";
 import { recordedTime } from "../api/memorySync";
-import { getKindLabel } from "./constellation";
+import { getClusterKey, getKindLabel } from "./constellation";
 
 const ROW = 132;
 const EXTRA = 4;
@@ -119,7 +119,7 @@ export function MemoryList({items,selected,choose,busy,fold,semantic,spaces,rese
             }}>
             <span className="m-mem-card-head">
               {m.pinned && <Pin size={13} aria-label="已置顶" color="var(--accent)"/>}
-              <span className="mf-kind">{getKindLabel(m)}</span>
+              <span className="mf-kind" data-kind={getClusterKey(m)}>{getKindLabel(m)}</span>
               {isPending && <span className="mf-pending"><CircleHelp size={12}/>待确认</span>}
               {!isPending && semantic.has(id) && <span className="mf-semantic">语义</span>}
               <time className="m-mem-card-date" dateTime={recordedTime(m)}>{date(m)}</time>

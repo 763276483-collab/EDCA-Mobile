@@ -5,6 +5,7 @@ import { canDeleteMemory, isFusion } from "../api/memoryFusion";
 import type { MemoryItem } from "../api/mobileClient";
 import { getClusterKey, getKindLabel, keys, KindFilter, kinds, makeSky } from "./constellation";
 import { StarMap } from "./StarMap";
+import { AppearanceContext } from "../appearance";
 import { SelectField } from "./SelectField";
 import "../styles/starfield.css";
 
@@ -85,6 +86,7 @@ export function MobileMemoryStarfield({
   const [immersive, setImmersive] = useState(false);
   const [trend, setTrend] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const theme = React.useContext(AppearanceContext);
 
   useEffect(() => {
     if (!backHandlerRef) return;
@@ -168,7 +170,7 @@ export function MobileMemoryStarfield({
     <div className="ms-workspace">
       <div className="ms-stage">
         <div className="ms-types" role="group" aria-label="星群筛选">
-          {keys.map(k => <button key={k} style={{ "--tone": kinds[k].color } as React.CSSProperties}
+          {keys.map(k => <button key={k} style={{ "--tone": kinds[k][theme] } as React.CSSProperties}
             aria-pressed={filter === k} onClick={() => { pick(null); setTrend(false); setFilter(filter === k ? "all" : k); }}>
             <i />{names[k]}<b>{counts.get(k)}</b>
           </button>)}
@@ -197,7 +199,7 @@ export function MobileMemoryStarfield({
             <button className="outer-rail-moved" aria-label="关闭详情" onClick={() => pick(null)}><X /></button>
           </header>
           <article className="ms-details" key={selected.memory_id}>
-            <div><span style={{ color: kinds[getClusterKey(selected)].color }}>
+            <div><span style={{ color: kinds[getClusterKey(selected)][theme] }}>
               {isFusion(selected) ? spaces.find(s => s.space_id === selected.space_id)?.name || selected.space_id
                 : getKindLabel(selected)}</span>
               <time>{displayTime(selected)}</time></div>
@@ -221,7 +223,7 @@ export function MobileMemoryStarfield({
           {trend ? <Trend items={results} /> :
             <div className="ms-recent" key={committedQuery + tab + filter + space}>
               {results.slice(0, 30).map(m => <button key={m.memory_id} onClick={() => pick(m)}
-                style={{ "--tone": kinds[getClusterKey(m)].color } as React.CSSProperties}>
+                style={{ "--tone": kinds[getClusterKey(m)][theme] } as React.CSSProperties}>
                 <span><i />{getKindLabel(m)}{pending(m) && <b className="mf-pending">待确认</b>}{m.pinned && <Pin />}<time>{displayTime(m)}</time></span>
                 <p>{m.summary || m.verbatim_quote}</p>
               </button>)}

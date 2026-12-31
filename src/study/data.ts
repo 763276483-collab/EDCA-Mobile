@@ -18,6 +18,7 @@ export type QA = {
   peer: string;
 };
 export type Book = {
+  bookmarks?: import("./bookmarkPosition").StudyBookmark[];
   chatOnly?: boolean;
   qa?: QA[];
   id: string;

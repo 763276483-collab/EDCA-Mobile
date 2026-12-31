@@ -24,17 +24,17 @@ const SOURCE_TABS: Array<{ key: UsageSourceKey; label: string }> = [
 ];
 
 const SOURCE_BADGE: Record<string, { label: string; color: string; bg: string }> = {
-  codex: { label: "Codex", color: "#A78BFA", bg: "rgba(167, 139, 250, 0.16)" },
-  antigravity: { label: "AG", color: "#38BDF8", bg: "rgba(56, 189, 248, 0.15)" },
-  dsh: { label: "DSH", color: "#5EEAD4", bg: "rgba(94, 234, 212, 0.15)" },
+  codex: { label: "Codex", color: "var(--accent-3)", bg: "rgba(167, 139, 250, 0.16)" },
+  antigravity: { label: "AG", color: "var(--accent-2)", bg: "rgba(56, 189, 248, 0.15)" },
+  dsh: { label: "DSH", color: "var(--accent)", bg: "rgba(94, 234, 212, 0.15)" },
 };
 
 const HEAT_COLORS = [
-  "rgba(148, 163, 184, 0.12)",
-  "rgba(94, 234, 212, 0.28)",
-  "rgba(94, 234, 212, 0.50)",
-  "rgba(56, 189, 248, 0.74)",
-  "#5EEAD4",
+  "var(--heat-empty, rgba(148, 163, 184, 0.12))",
+  "var(--heat-low, rgba(94, 234, 212, 0.28))",
+  "var(--heat-mid, rgba(94, 234, 212, 0.50))",
+  "var(--heat-high, rgba(56, 189, 248, 0.74))",
+  "var(--accent)",
 ];
 
 function fmtZhTokens(n: number): string {
@@ -376,7 +376,7 @@ export const UsageMobilePage: React.FC<UsageMobilePageProps> = ({
               <div className="stat-value">{fmtZhTokens(t?.reasoning_output_tokens || 0)}</div>
               <div className="stat-sub">包含在输出中</div>
             </div>
-            <div className="stat" style={{ ["--stat-accent" as string]: "#F5B041" }}>
+            <div className="stat" style={{ ["--stat-accent" as string]: "var(--usage-cost, #F5B041)" }}>
               <div className="stat-label">{source === "dsh" ? "实付费用" : "费用汇总"}</div>
               <div className="stat-value" style={costMain.length > 10 ? { fontSize: 17 } : undefined}>{costMain}</div>
               <div className="stat-sub">{costSub}</div>
@@ -503,7 +503,7 @@ export const UsageMobilePage: React.FC<UsageMobilePageProps> = ({
                             width={bw}
                             height={h}
                             rx={2}
-                            fill={w.tokens > 0 ? "#5EEAD4" : "rgba(148,163,184,0.14)"}
+                            fill={w.tokens > 0 ? "var(--accent)" : "rgba(148,163,184,0.14)"}
                             onClick={() => setSelectedTip({ title: w.label, lines: [`周总计：${fmtZhTokens(w.tokens)}`, `请求：${w.events} 条`] })}
                           />
                         );
@@ -531,12 +531,12 @@ export const UsageMobilePage: React.FC<UsageMobilePageProps> = ({
                     <svg viewBox={`0 0 ${vw} ${vh + 16}`} style={{ width: "100%", height: "100%" }}>
                       <defs>
                         <linearGradient id="mobUsageGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#5EEAD4" stopOpacity="0.42" />
-                          <stop offset="100%" stopColor="#5EEAD4" stopOpacity="0.02" />
+                          <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.42" />
+                          <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.02" />
                         </linearGradient>
                       </defs>
                       <path d={area} fill="url(#mobUsageGrad)" />
-                      <path d={line} fill="none" stroke="#5EEAD4" strokeWidth={2.2} />
+                      <path d={line} fill="none" stroke="var(--accent)" strokeWidth={2.2} />
                     </svg>
                   );
                 })()}
@@ -575,7 +575,7 @@ export const UsageMobilePage: React.FC<UsageMobilePageProps> = ({
             <div className="m-usage-models">
               {report.models.map((m) => {
                 const pct = Math.max(1, Math.min(100, (m.tokens / maxModel) * 100));
-                const b = SOURCE_BADGE[m.source] || { label: m.source_label, color: "#a78bfa", bg: "rgba(139,92,246,0.16)" };
+                const b = SOURCE_BADGE[m.source] || { label: m.source_label, color: "var(--accent-3)", bg: "rgba(139,92,246,0.16)" };
                 return (
                   <div
                     key={`${m.source}:${m.model}`}
@@ -604,7 +604,7 @@ export const UsageMobilePage: React.FC<UsageMobilePageProps> = ({
                       <span className="m-usage-model-value">{fmtZhTokens(m.tokens)}</span>
                     </div>
                     <div className="progress">
-                      <div className="progress-bar" style={{ width: `${pct}%`, background: `linear-gradient(90deg, ${b.color}66 0%, ${b.color} 100%)` }} />
+                      <div className="progress-bar" style={{ width: `${pct}%`, background: `linear-gradient(90deg, color-mix(in srgb, ${b.color} 40%, transparent) 0%, ${b.color} 100%)` }} />
                     </div>
                   </div>
                 );

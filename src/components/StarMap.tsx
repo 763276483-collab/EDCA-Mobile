@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Expand, Focus, Minus, Pause, Play, Plus, Shrink, Tags, Waypoints } from "lucide-react";
-import { Sky, Star, tau } from "./constellation";
+import { Sky, Star, kinds, tau } from "./constellation";
+import { AppearanceContext } from "../appearance";
 import { drawOrbits, galaxyTexture } from "./galaxy";
 import type { MemoryItem } from "../api/mobileClient";
 
@@ -15,7 +16,7 @@ type Props = {
 };
 type Point = { x: number; y: number };
 type Label = Point & { width: number; star: Star };
-type ScreenStar = Point & { star: Star; r: number };
+type ScreenStar = Point & { star: Star; r: number; color: string };
 const fresh = { x: 0, y: 0, zoom: 1 };
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const glow = (c: CanvasRenderingContext2D, x: number, y: number, color: string, r: number) => {
@@ -35,7 +36,7 @@ function dot(c: CanvasRenderingContext2D, x: number, y: number, r: number, color
 }
 
 function labelNodes(c: CanvasRenderingContext2D, points: ScreenStar[], w: number, h: number, focus: string | null,
-                    visible: Set<string>, zoom: number) {
+                    visible: Set<string>, zoom: number, light: boolean) {
   const labels: Label[] = [];
   const used = new Set<string>();
   const marked: Point[] = [];
@@ -45,7 +46,8 @@ function labelNodes(c: CanvasRenderingContext2D, points: ScreenStar[], w: number
   c.font = '500 12px "Inter Variable", "Microsoft YaHei UI", sans-serif';
   c.textBaseline = "middle";
   for (const p of ordered) {
-    const { item, id, color } = p.star;
+    const { item, id } = p.star;
+    const { color } = p;
     if (id !== focus && (!visible.has(id) || focus)) continue;
     if (!focus && marked.some(q => Math.hypot(q.x - p.x, q.y - p.y) < Math.min(w, h) * 0.25)) continue;
     const raw = [item.fusion?.topic, ...(item.keywords || []), ...(item.entities || [])]
@@ -73,11 +75,11 @@ function labelNodes(c: CanvasRenderingContext2D, points: ScreenStar[], w: number
       c.beginPath();
       if (c.roundRect) c.roundRect(x + 0.5, y + 0.5, width, 24, 6);
       else c.rect(x + 0.5, y + 0.5, width, 24);
-      c.fillStyle = "#071321ec";
+      c.fillStyle = light ? "#ffffffef" : "#071321ec";
       c.fill();
       c.strokeStyle = color + "66";
       c.stroke();
-      c.fillStyle = "#e9f6ff";
+      c.fillStyle = light ? "#12334d" : "#e9f6ff";
       c.fillText(text, x + 10, y + 12.5);
       labels.push({ x, y, width, star: p.star });
       marked.push(p);
@@ -102,12 +104,14 @@ export function StarMap({ sky, visible, selected, active, immersive, onImmersive
   const [links, setLinks] = useState(true);
   const [paused, setPaused] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [inView, setInView] = useState(!document.hidden);
-  const texture = useMemo(() => active ? galaxyTexture() : null, [active]);
+  const theme = React.useContext(AppearanceContext);
+  const light = theme === "light";
+  const texture = useMemo(() => active ? galaxyTexture(light) : null, [active, light]);
   const { w, h, dpr } = bounds;
   const focus = selected || null;
   const searching = visible.size < sky.stars.length;
   // A slightly steeper viewing angle fills portrait screens without cropping.
-  const stretch = clamp(h / Math.max(w, 1) * 1.24, 0.87, 1.33);
+  const stretch = clamp(h / Math.max(w, 1) * 1.24, 0.87, light ? 1.52 : 1.33);
   const fit = Math.max(0.05, Math.min(w / 786, h / (566 * stretch)));
   const s = fit * cam.zoom;
 
@@ -119,7 +123,14 @@ export function StarMap({ sky, visible, selected, active, immersive, onImmersive
     ro.observe(el);
     const visibility = () => setInView(!document.hidden);
     document.addEventListener("visibilitychange", visibility);
-    return () => { ro.disconnect(); document.removeEventListener("visibilitychange", visibility); };
+    const motion = matchMedia("(prefers-reduced-motion: reduce)");
+    const syncMotion = () => setPaused(motion.matches);
+    motion.addEventListener("change", syncMotion);
+    return () => {
+      ro.disconnect();
+      document.removeEventListener("visibilitychange", visibility);
+      motion.removeEventListener("change", syncMotion);
+    };
   }, []);
 
   function zoomBy(factor: number, x = 0, y = 0) {
@@ -164,7 +175,7 @@ export function StarMap({ sky, visible, selected, active, immersive, onImmersive
     c.scale(s, s * stretch);
     c.globalAlpha = focus || searching ? 0.57 : 0.91;
     c.drawImage(texture, -450, -350, 900, 700);
-    if (sky.stars.length) drawOrbits(c, s);
+    if (sky.stars.length) drawOrbits(c, s, light);
     c.restore();
 
     const family = focus ? (sky.links.get(focus) || []).slice(0, 18) : [];
@@ -179,41 +190,48 @@ export function StarMap({ sky, visible, selected, active, immersive, onImmersive
       if (Math.max(a.x, b.x) < -30 || Math.min(a.x, b.x) > w + 30 ||
           Math.max(a.y, b.y) < -30 || Math.min(a.y, b.y) > h + 30) continue;
       const mid = { x: (a.x + b.x) / 2 - (b.y - a.y) * 0.09, y: (a.y + b.y) / 2 + (b.x - a.x) * 0.09 };
-      const light = visible.has(from.id) && visible.has(to.id);
-      c.globalAlpha = strong ? 0.94 : !light || focus ? 0.048 : e.kind === "fusion" ? 0.62 : 0.15 + e.weight * 0.12;
+      const shown = visible.has(from.id) && visible.has(to.id);
+      const ink = light ? (e.kind === "fusion" ? "#0c897d" : "#327ab1") : kinds[from.kind].dark;
+      c.globalAlpha = strong ? 0.94 : !shown || focus ? 0.048 :
+        e.kind === "fusion" ? (light ? 0.37 : 0.62) : (light ? 0.22 : 0.15) + e.weight * 0.12;
       c.lineWidth = strong ? 1.6 : 0.85;
-      c.strokeStyle = strong ? "#b4faff" : from.color;
+      c.strokeStyle = strong ? (light ? "#126e9a" : "#b4faff") : ink;
       c.beginPath();
       c.moveTo(a.x, a.y);
       c.quadraticCurveTo(mid.x, mid.y, b.x, b.y);
       c.stroke();
-      if (strong || (!focus && light && pulses.length < 8)) pulses.push({ a, b, mid, color: from.color });
+      if (strong || (!focus && shown && pulses.length < 8)) pulses.push({ a, b, mid, color: ink });
     }
     const points: ScreenStar[] = [];
     const density = Math.min(1, Math.sqrt(420 / Math.max(1, sky.stars.length)));
     const sparks: ScreenStar[] = [];
     for (const star of sky.stars) {
-      const { id, color } = star;
+      const { id } = star;
+      const color = kinds[star.kind][theme];
       const { x, y } = project(star);
       if (x < -28 || y < -28 || x > w + 28 || y > h + 28) continue;
       const isSelected = id === focus;
       const hit = visible.has(id);
       const bright = isSelected || near.has(id) || (hit && searching);
       c.globalAlpha = bright ? 1 : !hit ? 0.11 : focus ? 0.35 : 0.94;
-      const r = Math.max(0.84, (star.r + (isSelected ? 2.3 : bright ? 1 : 0)) *
+      const r = Math.max(light ? 1.08 : 0.84, (star.r + (light ? 0.64 : 0) + (isSelected ? 2.3 : bright ? 1 : 0)) *
         clamp(Math.sqrt(s), 0.56, 1.65) * (isSelected ? 1 : density));
       if (hit || isSelected || near.has(id)) {
-        points.push({ x, y, star, r });
-        if (sparks.length < 26 && (bright || !focus)) sparks.push({ x, y, star, r });
-        if (r > 0.99) glow(c, x, y, color, r * (bright ? 6 : 4.4));
-        if (r > 3.6) {
+        const point = { x, y, star, r, color };
+        points.push(point);
+        if (sparks.length < 26 && (bright || !focus)) sparks.push(point);
+        if (light) {
+          if (bright || r > 2.1) dot(c, x, y, r + 2.6, color + "21");
+          dot(c, x, y, r + 0.65, "#ffffffdd");
+        } else if (r > 0.99) glow(c, x, y, color, r * (bright ? 6 : 4.4));
+        if (!light && r > 3.6) {
           c.fillStyle = color + "7f";
           c.fillRect(x - r * 3, y - 0.45, r * 6, 0.9);
           c.fillRect(x - 0.45, y - r * 2.3, 0.9, r * 4.6);
         }
       }
       dot(c, x, y, r, color);
-      dot(c, x, y, r * 0.57, "#f8ffff");
+      if (!light || bright || r > 2.7) dot(c, x, y, r * (light ? 0.39 : 0.57), "#f8ffff");
       if (isSelected || near.has(id) || (star.item.pinned && hit)) {
         c.lineWidth = isSelected ? 2 : 1;
         dot(c, x, y, r + 4, color, true);
@@ -221,7 +239,7 @@ export function StarMap({ sky, visible, selected, active, immersive, onImmersive
       }
     }
     c.globalAlpha = 1;
-    const rendered = labels ? labelNodes(c, points, w, h, focus, visible, cam.zoom) : [];
+    const rendered = labels ? labelNodes(c, points, w, h, focus, visible, cam.zoom, light) : [];
     hits.current = { points, labels: rendered };
 
     // The full graph stays cached while only a small set of light pulses moves.
@@ -233,8 +251,8 @@ export function StarMap({ sky, visible, selected, active, immersive, onImmersive
       last = t;
       motion.clearRect(0, 0, w, h);
       for (const p of sparks) {
-        motion.globalAlpha = 0.34 + 0.26 * Math.sin(t / 810 + p.star.phase);
-        glow(motion, p.x, p.y, p.star.color, 6 * p.r);
+        motion.globalAlpha = (light ? 0.4 : 1) * (0.34 + 0.26 * Math.sin(t / 810 + p.star.phase));
+        glow(motion, p.x, p.y, p.color, 6 * p.r);
       }
       pulses.forEach(({ a, b, mid, color }, i) => {
         const f = (t / 3300 + i * 0.38) % 1, g = 1 - f;
@@ -242,12 +260,12 @@ export function StarMap({ sky, visible, selected, active, immersive, onImmersive
         const y = a.y * g * g + mid.y * 2 * g * f + b.y * f * f;
         motion.globalAlpha = Math.sin(f * Math.PI) * (focus ? 1 : 0.7);
         glow(motion, x, y, color, 6);
-        dot(motion, x, y, 1.35, "#ffffff");
+        dot(motion, x, y, 1.35, light ? color : "#ffffff");
       });
     }
     request = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(request);
-  }, [w, h, dpr, cam, texture, active, stretch, s, sky, visible, focus, paused, inView, labels, links, searching]);
+  }, [w, h, dpr, cam, texture, active, stretch, s, sky, visible, focus, paused, inView, labels, links, searching, theme, light]);
 
   const hitAt = ({ x, y }: Point) => {
     const label = hits.current.labels.find(l => x >= l.x && x <= l.x + l.width && y >= l.y && y <= l.y + 24);

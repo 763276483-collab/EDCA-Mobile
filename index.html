@@ -7,6 +7,18 @@
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
     <meta name="theme-color" content="#070A11" />
+    <style>
+      html { background-color: #070a11; }
+      html[data-theme="light"] { background-color: #f2f8fc; }
+    </style>
+    <script>
+      let savedTheme;
+      try { savedTheme = localStorage.getItem("edca_mobile_theme"); } catch {}
+      if (savedTheme === "light" || (!savedTheme && !matchMedia("(prefers-color-scheme: dark)").matches)) {
+        document.documentElement.dataset.theme = "light";
+        document.querySelector('meta[name="theme-color"]').content = "#F2F8FC";
+      }
+    </script>
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>EDCA Mobile</title>

@@ -1,4 +1,4 @@
-/* Shared mobile fusion inspector. The star map always uses its own night palette. */
+/* Shared mobile fusion inspector. The star map supplies its own surface. */
 .mfu {
   --f-ink: var(--ink-primary);
   --f-secondary: var(--ink-secondary);

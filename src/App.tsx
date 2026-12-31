@@ -3,6 +3,7 @@ import { LayoutGrid, BarChart3, Cloud, Moon, Sparkles, Sun, Users } from "lucide
 import { App as CapApp } from "@capacitor/app";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import { Capacitor } from "@capacitor/core";
+import { AppearanceContext, initialAppearance } from "./appearance";
 import { loadServerConfig, manualCacheKey, mobileApi } from "./api/mobileClient";
 import { clearScopeCache, clearSignedOutMemory, loadCachedSpaces, saveCachedSpaces } from "./api/localCache";
 import { isMemoryDenied } from "./api/memorySync";
@@ -44,13 +45,16 @@ export const App: React.FC = () => {
     if (nav === "memories") setSeenMemories(true);
     if (nav === "usage") setSeenUsage(true);
   }, [nav]);
-  const [theme, setTheme] = useState<"dark" | "light">(() => {
-    try {
-      return localStorage.getItem("edca_mobile_theme") === "light" ? "light" : "dark";
-    } catch {
-      return "dark";
-    }
-  });
+  const [preference, setTheme] = useState(initialAppearance);
+  const [systemDark, setSystemDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
+  const theme = preference || (systemDark ? "dark" : "light");
+  useEffect(() => {
+    if (preference) return;
+    const system = matchMedia("(prefers-color-scheme: dark)");
+    const sync = () => setSystemDark(system.matches);
+    system.addEventListener("change", sync);
+    return () => system.removeEventListener("change", sync);
+  }, [preference]);
   const [connected, setConnected] = useState(false);
   const [scopes, setScopes] = useState<string[]>([]);
   const [transportMode, setTransportMode] = useState<"tsnet" | "manual">(() => loadTsnetPrefs().mode);
@@ -174,18 +178,20 @@ export const App: React.FC = () => {
   const isOnlineRef = useRef(false);
   isOnlineRef.current = connected;
 
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
+    const color = theme === "dark" ? "#070A11" : "#F2F8FC";
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color);
     try {
-      localStorage.setItem("edca_mobile_theme", theme);
+      if (preference) localStorage.setItem("edca_mobile_theme", preference);
     } catch {
       // ignore
     }
     if (Capacitor.isNativePlatform()) {
       void StatusBar.setStyle({ style: theme === "dark" ? Style.Dark : Style.Light });
-      void StatusBar.setBackgroundColor({ color: theme === "dark" ? "#070A11" : "#FFFFFF" });
+      void StatusBar.setBackgroundColor({ color });
     }
-  }, [theme]);
+  }, [theme, preference]);
 
   const denyMemoryProfile = useCallback((key: string) => {
     if (!key || key !== computeCacheKey()) return;
@@ -717,6 +723,7 @@ export const App: React.FC = () => {
   },[]);
 
   return (
+    <AppearanceContext.Provider value={theme}>
     <div className="edca-shell">
       {/* Main Content — full height edge-to-edge on Xiaomi 18 Fold outer & inner screens */}
       <main className="edca-main">
@@ -914,5 +921,6 @@ export const App: React.FC = () => {
         </nav>
       </aside>
     </div>
+    </AppearanceContext.Provider>
   );
 };

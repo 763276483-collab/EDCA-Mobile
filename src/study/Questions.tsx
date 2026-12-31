@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { req } from "../api/mobileClient";
 import { Book, Mark, QA, uid } from "./data";
+import { BookmarkBar, TurnBookmark, type BookmarkHandle } from "./BookmarkBar";
 type Result = { state: string; text: string; error: string };
 function request(id: string, method: string, prompt?: string) {
   const controller = new AbortController();
@@ -30,6 +31,7 @@ export function Questions({
   selected,
   close,
   save,
+  saveBookmarks,
   read,
   visible,
   clear,
@@ -41,6 +43,7 @@ export function Questions({
   selected?: Mark;
   close: () => void;
   save: (list: QA[]) => Promise<void> | undefined;
+  saveBookmarks: (marks: NonNullable<Book["bookmarks"]>) => Promise<void> | undefined;
   read: (n: QA) => void;
   visible: boolean;
   clear: () => void;
@@ -61,8 +64,13 @@ export function Questions({
   const history = useRef<HTMLDivElement>(null),
     input = useRef<HTMLTextAreaElement>(null);
   const lock = useRef(false);
+  const bookmarkBar = useRef<BookmarkHandle>(null);
+  const followLatest = useRef(true);
   useEffect(() => {
-    if (visible && history.current)
+    followLatest.current = true;
+  }, [visible, rows.length]);
+  useEffect(() => {
+    if (visible && history.current && followLatest.current)
       history.current.scrollTop = history.current.scrollHeight;
   }, [visible, rows.length, pending?.id]);
   useEffect(() => {
@@ -190,7 +198,12 @@ export function Questions({
         )}
         {!book.chatOnly && <button onClick={close}>回到原文</button>}
       </div>
-      <div className="qaHistory" ref={history}>
+      <BookmarkBar ref={bookmarkBar} history={history} turns={rows}
+        bookmarks={book.bookmarks} save={saveBookmarks} />
+      <div className="qaHistory" ref={history} onScroll={e => {
+        const list = e.currentTarget;
+        followLatest.current = list.scrollHeight - list.scrollTop - list.clientHeight < 32;
+      }}>
         {!rows.length && (
           <p>
             可以直接提问，也可以让 AI
@@ -198,13 +211,17 @@ export function Questions({
           </p>
         )}
         {rows.map((n) => (
-          <section key={n.id}>
+          <section key={n.id} data-study-turn={n.id}>
             {n.anchor && (
               <small>
                 第 {n.anchor.page} 页 · {n.anchor.text.slice(0, 80)}
               </small>
             )}
-            <b>{n.q}</b>
+            <div className="bm-question">
+              <b>{n.q}</b>
+              <TurnBookmark bar={bookmarkBar} id={n.id}
+                saved={!!book.bookmarks?.some(m => m.turn === n.id && m.offset == null)} />
+            </div>
             {n.pending && (
               <p>
                 {n.peer !== peer
@@ -218,7 +235,7 @@ export function Questions({
             )}
             {n.a && (
               <>
-                <p>{n.a}</p>
+                <p data-study-answer>{n.a}</p>
                 <button onClick={() => read(n)}>作为资料阅读</button>{" "}
                 <button
                   onClick={() => {

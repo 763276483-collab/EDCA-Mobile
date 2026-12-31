@@ -39,11 +39,11 @@ function connections(items: MemoryItem[]) {
 }
 
 export const kinds = {
-  decision_fact: { label: "事实与决策", color: "#55e2ee" },
-  experience: { label: "经历与经验", color: "#b397ff" },
-  plan: { label: "计划与目标", color: "#ffbf69" },
-  preference: { label: "长期偏好", color: "#ff8db8" },
-  fused: { label: "融合摘要", color: "#66edb5" },
+  decision_fact: { label: "事实与决策", light: "#087694", dark: "#55e2ee" },
+  experience: { label: "经历与经验", light: "#7450bf", dark: "#b397ff" },
+  plan: { label: "计划与目标", light: "#ab5d11", dark: "#ffbf69" },
+  preference: { label: "长期偏好", light: "#be3970", dark: "#ff8db8" },
+  fused: { label: "融合摘要", light: "#08785d", dark: "#66edb5" },
 };
 export type Kind = keyof typeof kinds;
 export type KindFilter = Kind | "all";
@@ -84,7 +84,7 @@ export function disk(r: number, angle: number) {
 }
 
 export type Star = {
-  x: number; y: number; id: string; kind: Kind; color: string; item: MemoryItem;
+  x: number; y: number; id: string; kind: Kind; item: MemoryItem;
   rank: number; phase: number; r: number;
 };
 
@@ -138,7 +138,7 @@ export function makeSky(nodes: MemoryItem[]) {
       }
       const rank = (m.pinned ? 4 : 0) + (key === "fused" ? 2 : 0) +
         (m.importance ?? 0.5) + Math.min(0.6, (links.get(id)?.length || 0) * 0.16) + rand() * 0.6;
-      const star: Star = { ...pos, kind: key, item: m, id, rank, color: kinds[key].color,
+      const star: Star = { ...pos, kind: key, item: m, id, rank,
         phase: rand() * tau, r: rank > 2 ? 4.3 : 1.1 + rand() ** 2 * 1.95 };
       const hash = Math.floor(pos.x / cell) * 1024 + Math.floor(pos.y / cell);
       const bucket = overlap.get(hash) || [];

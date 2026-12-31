@@ -53,6 +53,11 @@ export default function MobileTools({
     all().then(update).catch(fail);
   }, []);
   const back = useCallback(() => {
+    const bookmarks = document.querySelector<HTMLDialogElement>("dialog.bm-dialog[open]");
+    if (bookmarks) {
+      bookmarks.close();
+      return true;
+    }
     if (document.querySelector(".studyMark")) {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
       return true;
@@ -77,7 +82,12 @@ export default function MobileTools({
     const next = { ...old, ...delta };
     update(store.current.map((x) => (x.id === key ? next : x)));
     const request = save(next);
-    request.catch((e) => E("未能保存到本机，" + String(e)));
+    request.catch((e) => {
+      if (delta.bookmarks && store.current.includes(next)) {
+        update(store.current.map((x) => x === next ? old : x));
+      }
+      E("未能保存到本机，" + String(e));
+    });
     return request;
   }
   function open(b: Book) {
@@ -108,6 +118,7 @@ export default function MobileTools({
     const b: Book = {
       id: attach ? book!.id : uid(),
       qa: attach ? book!.qa : undefined,
+      bookmarks: attach ? book!.bookmarks : undefined,
       chatOnly,
       name: name.trim() || "未命名资料",
       text,
@@ -258,10 +269,10 @@ export default function MobileTools({
       )}
       {mode === "tools" && (
         <div className="readStack">
-          <button className="readTile" onClick={() => set("library")}>
+          <button className="readTile studyTile" onClick={() => set("library")}>
             <BookOpen size={28} />
             <b>学习工作台</b>
-            <span>阅读资料、划选高亮、记录批注</span>
+            <span>阅读批注 · 学习问答 · 对话书签</span>
             <small>
               本机阅读 · 连接电脑后可用 AI <ChevronRight size={14} />
             </small>
@@ -532,6 +543,7 @@ export default function MobileTools({
               showChat(false);
               pick(undefined);
             }}
+            saveBookmarks={(bookmarks) => change(id, { bookmarks })}
             save={(qa) =>
               change(id, {
                 qa,

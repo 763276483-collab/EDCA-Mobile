@@ -72,9 +72,9 @@ interface GroupChatMobilePageProps {
 }
 
 const AGENT_BADGE: Record<string, { label: string; color: string }> = {
-  codex: { label: "Codex", color: "#38BDF8" },
-  antigravity: { label: "Antigravity", color: "#A78BFA" },
-  dsh: { label: "DeepSeek Harness", color: "#5EEAD4" },
+  codex: { label: "Codex", color: "var(--accent-2)" },
+  antigravity: { label: "Antigravity", color: "var(--accent-3)" },
+  dsh: { label: "DeepSeek Harness", color: "var(--accent)" },
 };
 
 export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
@@ -1202,7 +1202,7 @@ export const GroupChatMobilePage: React.FC<GroupChatMobilePageProps> = ({
                         <strong>{msg.sender_name}</strong>
                         {msg.role_badge && <span className="badge badge-warn">{msg.role_badge}</span>}
                         {ab && (
-                          <span className="badge" style={{ color: ab.color, borderColor: `${ab.color}55` }}>
+                          <span className="badge" style={{ color: ab.color, borderColor: "color-mix(in srgb, currentColor 33%, transparent)" }}>
                             {ab.label}
                           </span>
                         )}

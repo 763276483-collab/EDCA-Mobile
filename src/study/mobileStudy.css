@@ -162,9 +162,28 @@
   flex: 1;
   min-height: 130px;
 }
-.readHint {
-  text-align: center;
-  padding: 4px 0;
+.phoneStudy .readActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 4px 9px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-hairline);
+}
+.phoneStudy .readActions .bm-bar {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.phoneStudy .readActions > button {
+  flex: none;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--accent);
+  background: var(--bg-selected);
 }
 .phoneStudy .stRead {
   flex: 1;
@@ -260,11 +279,17 @@
   color: var(--bg-app);
 }
 .studyMark.pick {
-  max-width: 95vw;
+  max-width: calc(100vw - 20px);
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 3px;
 }
 .studyMark.pick button {
-  padding-inline: 12px;
+  white-space: nowrap;
+  padding-inline: clamp(6px, 2vw, 12px);
+}
+@media (max-width: 340px) {
+  .studyMark.pick button { gap: 4px; padding-inline: 5px; }
 }
 .studyMark blockquote {
   margin: 5px 0;
@@ -287,9 +312,6 @@
 }
 .phoneStudy .readStack > * {
   flex-shrink: 0;
-}
-.phoneStudy .readHint {
-  padding: 4px 10px;
 }
 .phoneQA {
   position: absolute;
@@ -356,59 +378,66 @@
   }
 }
 
-.phoneStudy .readHint button {
+.phoneQA .qaActions {
+  display: flex;
+  align-items: center;
   flex: none;
-  padding-inline: 12px;
-}
-.phoneQA .readLine {
   flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
   font-size: 13px;
 }
-.phoneQA .readLine button {
-  min-height: 36px;
-}
-.phoneStudy .phoneQA .readLine button {
+.phoneQA .qaActions > b { flex: 1; white-space: nowrap; }
+.phoneStudy .qaActions > button {
   flex: none;
+  max-width: 100%;
+  min-height: 39px;
+  white-space: nowrap;
+}
+.phoneQA .qaActions > button.ref-open {
+  color: var(--accent);
+  border-color: var(--border-accent);
+  background: var(--bg-selected);
+}
+.phoneQA .qaHistory .ref-sources { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+@media (max-width: 445px) {
+  .phoneQA:not(.full) .qaActions > b { display: none; }
+  .phoneQA .qaActions { gap: 4px; }
+  .phoneStudy .phoneQA .qaActions > button { gap: 4px; padding-inline: 5px; }
+  .phoneQA:not(.full) .qaActions > button:last-child { margin-left: auto; }
+}
+@media (max-width: 345px) {
+  .phoneStudy .qaActions > button { font-size: 12px; }
 }
 .phoneQA .qaHistory section {
+  padding-inline: 11px 8px;
   user-select: text;
   -webkit-user-select: text;
 }
-
-/* Keep the bookmark strip fixed above a scrollable question history. */
-.phoneQA .bm-question { align-items: center; }
-.phoneQA .bm-question b { margin: 0; line-height: 1.6; }
+.phoneQA .qaHistory section b { margin: 0; line-height: 1.6; }
 .phoneQA .qaHistory p[data-study-answer] { margin: 6px 0 12px; font-size: 15px; }
 .phoneQA .qaHistory section > button {
   min-height: 38px;
   font-size: 13px;
   padding-inline: 10px;
 }
-.phoneQA .bm-bar .bm-chip { font-size: 13px; }
-.phoneQA .bm-bar .bm-dialog .bm-save { color: var(--accent-ink); background: var(--accent); }
-.phoneQA .bm-bar .bm-dialog .bm-remove { color: var(--status-err); }
 .phoneQA.full { padding-bottom: 12px; }
 .phoneStudy .phoneQA.full textarea { flex-basis: 66px; }
 @media (max-width: 375px), (max-height: 540px) {
   .phoneStudy .phoneQA { padding-inline: 9px; }
-  .phoneQA .qaHistory [data-study-turn] { padding-inline: 8px 4px; }
-  .phoneQA .bm-bar { gap: 4px; }
-  .phoneQA .bm-bar .bm-library { padding-inline: 5px; }
-  .phoneQA .bm-bar .bm-entries button { min-width: 35px; }
+  .phoneQA .qaHistory section { padding-inline: 8px 4px; }
+  .phoneStudy .readActions { padding-inline: 5px; gap: 4px; }
+  .phoneStudy .readActions > button { padding-inline: 5px; }
 }
 @media (max-height: 480px) {
   .phoneStudy .readHeading { padding-block: 1px; }
   .phoneStudy .phoneQA { padding-block: 3px; }
-  .phoneQA.full > .readLine { display: none; }
-  .phoneQA .bm-bar { padding-bottom: 1px; }
-  .phoneQA .bm-bar > button, .phoneQA .bm-bar button.bm-chip { min-height: 36px; }
+  .phoneStudy .qaActions > button { min-height: 35px; padding-block: 4px; }
+  .phoneStudy .readActions { padding-block: 1px; }
+  .phoneStudy .readActions > button { min-height: 36px; }
   .phoneStudy .phoneQA textarea, .phoneStudy .phoneQA.full textarea {
     min-height: 40px; flex-basis: 40px; padding-block: 7px;
   }
   .phoneStudy .phoneQA > small { line-height: 1.3; max-height: 3em; overflow: auto; }
   .phoneStudy .phoneQA > button { min-height: 36px; padding: 4px 7px; }
-  .phoneQA .bm-dialog { padding: 12px; }
-  .phoneQA .bm-dialog form { gap: 7px; }
-  .phoneQA .bm-dialog p { -webkit-line-clamp: 1; }
-  .phoneQA .bm-actions { margin-top: 0; }
 }

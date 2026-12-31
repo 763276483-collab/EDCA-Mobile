@@ -1,5 +1,6 @@
 import { Questions } from "./Questions";
-import type { Mark } from "./data";
+import type { ReferenceChange } from "./ReferenceShelf";
+import type { Mark, MarkImageChange, QA } from "./data";
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import {
   ArrowLeft,
@@ -18,6 +19,7 @@ import { marked } from "marked";
 import { Book, uid, all, save } from "./data";
 import { engine, Paper } from "./Paper";
 import { Marks } from "./Marks";
+import { BookmarkBar, type BookmarkHandle } from "./BookmarkBar";
 import "./mobileStudy.css";
 
 type Register = (fn: (() => boolean) | null) => void;
@@ -33,6 +35,8 @@ export default function MobileTools({
 }) {
   const [chat, showChat] = useState(false),
     [selected, pick] = useState<Mark>();
+  const [target, reveal] = useState<{ id: string }>();
+  useEffect(() => { if (!chat) reveal(undefined); }, [chat]);
   const [mode, set] = useState<Mode>("tools"),
     [id, I] = useState(""),
     [books, B] = useState<Book[]>([]);
@@ -40,6 +44,8 @@ export default function MobileTools({
     [busy, W] = useState(false),
     [query, Q] = useState("");
   const store = useRef<Book[]>([]);
+  const imageWrites = useRef(new Map<string, Promise<void>>());
+  const bookmarkBar = useRef<BookmarkHandle>(null);
   const reader = useRef<HTMLDivElement>(null),
     loaded = useRef(false),
     file = useRef<HTMLInputElement>(null);
@@ -53,6 +59,16 @@ export default function MobileTools({
     all().then(update).catch(fail);
   }, []);
   const back = useCallback(() => {
+    const viewer = document.querySelector<HTMLDialogElement>("dialog.mark-viewer[open]");
+    if (viewer) {
+      viewer.close();
+      return true;
+    }
+    const references = document.querySelector<HTMLDialogElement>("dialog.ref-dialog[open]");
+    if (references) {
+      references.close();
+      return true;
+    }
     const bookmarks = document.querySelector<HTMLDialogElement>("dialog.bm-dialog[open]");
     if (bookmarks) {
       bookmarks.close();
@@ -76,19 +92,50 @@ export default function MobileTools({
     register(back);
     return () => register(null);
   }, [back, register]);
-  function change(key: string, delta: Partial<Book>) {
+  function change(
+    key: string,
+    delta: Partial<Book>,
+    refs?: ReferenceChange,
+    images?: MarkImageChange,
+  ): Promise<void> | undefined {
+    // A scroll write must not commit an optimistic image ID if the Blob write fails.
+    const writing = imageWrites.current.get(key);
+    if (writing) {
+      const resume = () => change(key, delta, refs, images);
+      return writing.then(resume, delta.marks ? undefined : resume);
+    }
     const old = store.current.find((x) => x.id === key);
     if (!old) return;
     const next = { ...old, ...delta };
     update(store.current.map((x) => (x.id === key ? next : x)));
-    const request = save(next);
+    const request = save(next, undefined, false, refs, images);
+    if (images) {
+      imageWrites.current.set(key, request);
+      const done = () => imageWrites.current.delete(key);
+      request.then(done, done);
+    }
     request.catch((e) => {
-      if (delta.bookmarks && store.current.includes(next)) {
+      if ((delta.readerBookmarks || delta.marks || refs) && store.current.includes(next)) {
         update(store.current.map((x) => x === next ? old : x));
       }
       E("未能保存到本机，" + String(e));
     });
     return request;
+  }
+  function changeQA(edit: (items: QA[]) => QA[]): Promise<void> | undefined {
+    const writing = imageWrites.current.get(id);
+    if (writing) {
+      const next = () => changeQA(edit);
+      return writing.then(next, next);
+    }
+    const current = store.current.find(x => x.id === id);
+    if (!current) return;
+    const qa = edit(current.qa || []);
+    return change(id, {
+      qa,
+      ...(current.chatOnly && current.name === "新对话" && qa.length
+        ? { name: qa[0].q.slice(0, 38) } : {}),
+    });
   }
   function open(b: Book) {
     showChat(false);
@@ -119,6 +166,7 @@ export default function MobileTools({
       id: attach ? book!.id : uid(),
       qa: attach ? book!.qa : undefined,
       bookmarks: attach ? book!.bookmarks : undefined,
+      libraries: attach ? book!.libraries : undefined,
       chatOnly,
       name: name.trim() || "未命名资料",
       text,
@@ -210,6 +258,7 @@ export default function MobileTools({
       reader.current.scrollTop = book.top;
       reader.current.scrollLeft = book.left;
       loaded.current = true;
+      bookmarkBar.current?.ready();
     }
   }
   useEffect(() => {
@@ -272,7 +321,7 @@ export default function MobileTools({
           <button className="readTile studyTile" onClick={() => set("library")}>
             <BookOpen size={28} />
             <b>学习工作台</b>
-            <span>阅读批注 · 学习问答 · 对话书签</span>
+            <span>资料书签 · 阅读批注 · 学习问答</span>
             <small>
               本机阅读 · 连接电脑后可用 AI <ChevronRight size={14} />
             </small>
@@ -330,7 +379,7 @@ export default function MobileTools({
               <b>直接提问，或从一篇文章开始</b>
               <p>
                 新建对话可直接让 AI
-                写资料。阅读时长按选文，点「标注」「写批注」或「问 AI」。
+                写资料。阅读时可在顶部添加书签，或长按选文设置书签、标注、写批注或问 AI。
               </p>
             </div>
           ) : !results.length ? (
@@ -348,7 +397,8 @@ export default function MobileTools({
                         x.total +
                         " 页 · " +
                         x.marks.length +
-                        " 处标记"}{" "}
+                        " 处标记" +
+                        (x.readerBookmarks?.length ? " · " + x.readerBookmarks.length + " 个书签" : "")}{" "}
                     · {x.qa?.length || 0} 条问答
                   </small>
                 </button>
@@ -428,7 +478,7 @@ export default function MobileTools({
         <div className="readStack">
           <p>
             确定删除《{book.name}》和其中的 {book.marks.length}{" "}
-            处标记和全部问答？此操作无法撤销。
+            处标记、{book.readerBookmarks?.length ?? 0} 个书签、全部问答和本对话的资料库？此操作无法撤销。
           </p>
           <div className="readLine">
             <button onClick={back}>取消</button>
@@ -453,10 +503,17 @@ export default function MobileTools({
         <>
           {!book.chatOnly && (
             <>
-              <div className="readLine readHint">
-                <small style={{ flex: 1 }}>
-                  长按选文 · 点标记查看批注与回答
-                </small>
+              <div className="readActions">
+                <BookmarkBar
+                  key={book.id}
+                  ref={bookmarkBar}
+                  reader={reader}
+                  page={book.page}
+                  marks={book.readerBookmarks}
+                  onPage={go}
+                  onJump={() => showChat(false)}
+                  save={(readerBookmarks) => change(id, { readerBookmarks })}
+                />
                 <button
                   onClick={() => {
                     pick(undefined);
@@ -513,6 +570,12 @@ export default function MobileTools({
                 <Marks
                   key={id}
                   answers={book.qa || []}
+                  onAnswer={(id, automatic) => {
+                    if (automatic) return;
+                    reveal({ id });
+                    showChat(true);
+                  }}
+                  bookmark={(mark) => bookmarkBar.current?.markSelection(mark)}
                   quote={(m) => {
                     pick(m);
                     showChat(true);
@@ -520,7 +583,7 @@ export default function MobileTools({
                   book={book}
                   reader={reader}
                   jump={go}
-                  persist={(marks) => change(id, { marks })}
+                  persist={(marks, images) => change(id, { marks }, undefined, images)}
                 />
               </div>
             </>
@@ -534,6 +597,7 @@ export default function MobileTools({
                 .slice(0, 4000) || ""
             }
             visible={chat || !!book.chatOnly}
+            target={target}
             peer={peer}
             connected={connected && !busy}
             selected={selected}
@@ -543,15 +607,8 @@ export default function MobileTools({
               showChat(false);
               pick(undefined);
             }}
-            saveBookmarks={(bookmarks) => change(id, { bookmarks })}
-            save={(qa) =>
-              change(id, {
-                qa,
-                ...(book.chatOnly && book.name === "新对话" && qa.length
-                  ? { name: qa[0].q.slice(0, 38) }
-                  : {}),
-              })
-            }
+            saveReferences={(refs) => change(id, { libraries: refs.libraries }, refs)}
+            save={changeQA}
             read={(n) => void add(n.q.slice(0, 48) + ".md", n.a).catch(fail)}
           />
         </>
